@@ -1,0 +1,4 @@
+html, body { margin: 0; height: 100%; background: #000; color: #ffe; font-family: monospace; overflow: hidden; }
+#view { width: 100vw; height: 100vh; object-fit: contain; image-rendering: pixelated; display: block; }
+#title { position: fixed; inset: 0; display: grid; place-content: center; text-align: center; }
+#title h1 { font-size: 64px; letter-spacing: 6px; color: #ff3c8e; text-shadow: 4px 4px 0 #2b00ff; margin: 0; }
