@@ -141,8 +141,124 @@ runs them all. Shared contracts (data shapes passed between areas) are written i
 "Contracts" as they are agreed; change a contract only through the orchestrator.
 
 ## Contracts
-(Filled in by the first build: level format, thing/entity shape, sprite definition, weapon
-definition, event bus names, sound cue names.)
+Data shapes shared between areas. Change only through the orchestrator. "Owner" = who writes it.
+
+### C1. Units, axes, loading
+- 1 grid cell = 1 unit = 64 texels. Cell (cx, cy) spans x in [cx, cx+1), y in [cy, cy+1); `rows[cy][cx]`.
+  x grows east, y grows south, z up. Angles in radians: direction = (cos a, sin a); a = 0 faces +x (east),
+  a = PI/2 faces +y (south). Pitch: + = look up, clamp ±35°.
+- Player: radius 0.25, height 0.875, eye 0.64 above feet. Max step-up 0.375. Default ceilings ~2.
+- Script loading: `index.html` loads `js/core.js`, `js/gen/assets.js`, then each area's own
+  `_load.js` in this order: `js/engine/_load.js`, `js/world/_load.js`, `js/game/_load.js`,
+  `js/audio/_load.js`, `js/ui/_load.js`. Each `_load.js` (owned by that area) lists its files with
+  `document.write('<script src="js/<area>/<file>.js"><\/script>')` in order. Add files there, never in index.html.
+- Boot (owner ui, `js/ui/boot.js`, loaded last): awaits `SD.engine.init(canvas)` (decodes atlases), sets up
+  audio/ui, then sets `SD.ready = true`. With `?test=1`: skips the title, calls `SD.game.start('gig')`
+  (or `?level=<id>`), loop stays paused (`SD.debug.step` drives it), audio stays silent, then `SD.ready = true`.
+- Tests: files in `tests/` prefixed by area (`engine-*.js`, `world-*.js`, `combat-*.js`, `audio-*.js`, `ui-*.js`),
+  each builder writes its own; `tests/lib.js` waits for `SD.ready`.
+
+### C2. Core (owner engine, `js/core.js`)
+- `SD.on(name, fn)`, `SD.off(name, fn)`, `SD.emit(name, data)` — synchronous event bus.
+- `SD.rand()` seeded [0,1); `SD.randInt(n)`; `SD.TICK = 1/60` s.
+- `SD.systems`: array of `{name, tick(dt)}` run in order every fixed tick while `SD.game.state === 'playing'`
+  and not paused. Order: core input snapshot → `'game'` (combat registers) → `'movers'` (engine) → core beat clock.
+  Before each tick core copies `x,y,z,angle` to `px,py,pz,pangle` on the player and every entity (render interpolation).
+- `SD.onFrame(fn(alpha, realDt))`: called every animation frame after rendering (audio, HUD).
+- `SD.paused`, `SD.setPaused(bool)`; `SD.hitstop(ms)` freezes ticks briefly (hit-stop).
+- Beat clock: while playing, `SD.world.time` advances by `SD.TICK`; core emits `beat` `{n, bar, beatInBar}` whenever
+  `floor(time * level.song.bpm / 60)` increases (4 beats per bar). Audio follows this clock (never the reverse).
+- Input: `SD.input.down(action)`, `SD.input.pressed(action)` (went down since last tick), `SD.input.look`
+  `{dx, dy}` (radians to apply this tick, sensitivity/invert applied). Actions: `forward back left right run jump use
+  fire bash weapon1..weapon9 next prev quickswap pause`. Pointer lock on canvas click.
+- `SD.settings` `{sensitivity, invertY, fov (horizontal deg, default 90), resScale (1 = 640x360), volume:{master,
+  music, sfx}, keys:{action:[codes]}}`, `SD.saveSettings()` (localStorage `shreddead.settings`, try/catch).
+- `SD.debug`: `seed(n)`, `step(ms)`, `teleport(x,y,angle,pitch?)`, `give(weaponId|'all')`, `god(on)`,
+  `spawn(type,x,y,angle?)` → id, `hold({action:true,...})` (held actions for scripted runs, `{}` releases),
+  `look(dAngle, dPitch)`, `state()` → plain JSON `{gameState, phase, player, entities:[{id,kind,type,x,y,z,hp,anim}],
+  time}`, `shot({hud:true})` → PNG data URL of the frame (renders first; composites `#hud` when asked).
+  `give/god/spawn` forward to `SD.game.debug.*` (combat implements them).
+
+### C3. World and level (level data owner world; runtime world owner engine)
+Level, `SD.LEVELS[id]`:
+```
+{ id, name,
+  song: { bpm, key: 'E', mode: 'minor', chords: ['Em','C','G','D'] },
+  fog: { color: [r,g,b], density },  ambient: [r,g,b],
+  legend: { '<char>': CellDef }, rows: ['<one char per cell>', ...],
+  lights: [ { x, y, z, color:[r,g,b], radius, intensity, mode, beatSync? } ],   // mode: steady|flicker|pulse|beat|disco|strobe
+  things: [ { type, x, y, angle?, id?, appear?: 'phase:<name>', secret?: true, props? } ],
+  triggers: [ { id, x0, y0, x1, y1 } ],          // inclusive cell rects, fire when the player enters
+  spawners: { '<name>': [ {x, y}, ... ] },        // points enemies enter from
+  waves: [ { delay, spawns: [ { spawner, enemy, count, every } ] } ],  // run in order; next starts when previous is cleared
+  flow: [ { phase, start?: Action, next: Cond } ], // phases run in order
+  secrets: number }
+CellDef: { solid?, wall?, floor?, ceil?, fh = 0, ch = 2, side? (texture for height steps), sky?,
+           door?: { key?: 'pass', speed? }, lift?: { low, high, speed }, glass?, jumppad?: { vz },
+           secret?: true, stage?, light?: [r,g,b] (sector tint) }
+Cond:   { time: s } | { waves_clear: true } | { key: 'pass' } | { boss_dead: true } | { trigger: id }
+Action: { spawn: { enemy, at: thingId } } | { open: thingId } | { say: 'text' }
+```
+Runtime, `SD.world` (created by `SD.engine.loadLevel(level)`; combat fills `player`/`entities`):
+`{ level, w, h, cells: [w*h resolved CellDef + {cx,cy}], movers: [ {id, kind:'door'|'lift', cx, cy, key?, open 0..1 |
+z, target, speed} ], lights (static, from level), entities: [], player: null, time: 0, phase: '' }`.
+Engine animates movers toward `target` in the `'movers'` system; combat sets `target`. A door cell blocks while
+`open < 0.9`. Glass cells block until `SD.engine.breakGlass(cx,cy)`.
+
+### C4. Collision API (owner engine, `js/engine/collide.js`, `SD.collide`)
+`floorAt(x,y)`, `ceilAt(x,y)`, `cellAt(x,y)` (movers included), `move(ent, dx, dy)` → `{hitWall}` (slides,
+steps up ≤ 0.375, uses `ent.radius, ent.z, ent.height`, does not do gravity), `groundZ(x,y,r)`,
+`los(x0,y0,z0, x1,y1,z1)` → bool, `ray(x,y,z, dx,dy,dz, maxDist, {entities, ignoreId, filter})` →
+`{dist,x,y,z, entity|null, cx,cy|null}`, `sweep(x,y,z, dx,dy,dz, radius, {entities, ignoreId, filter})` → first hit
+like `ray`, `near(x,y,r, filter)` → entities, `path(fromX,fromY,toX,toY)` → array of cell centres (grid A*, doors open).
+
+### C5. Entities (owner combat; read by engine, audio, ui)
+`{ id, kind: 'enemy'|'npc'|'pickup'|'prop'|'projectile'|'fx', type, x, y, z, angle, vx, vy, vz, radius, height,
+   sprite, anim, animT, flip?, scale?, hp?, fullbright?, light?: { color, radius, intensity }, hidden?, dead? }`
+Engine draws every non-hidden entity with a `sprite`, choosing the frame from `SD.SPRITES[sprite].anims[anim]` and
+`animT` (seconds since anim start), and the angle from entity `angle` vs camera. Entities with `light` add a light.
+Player `SD.world.player`: `{ x,y,z, angle, pitch, vz, onGround, stamina, leather, mojo, hype, weapon, weapons:{id:true},
+keys:{pass:true}, powerups:{encore:secondsLeft}, combo, dead }` (stamina 0-100, leather 0-100, mojo 0-200, hype 0-100).
+
+### C6. Sprites and atlases (owner world)
+`SD.SPRITES[name] = { size: [w,h] px, scale: units per pixel (default 1/64), angles: 1|8, anims: { <anim>: { frames,
+fps, loop } }, fullbright? }`. Packed art, `SD.ASSETS` (from `js/gen/assets.js`):
+- `textures: { size: 64, names: [..], image: dataURL }` — vertical strip, layer i = names[i] (engine loads as a TEXTURE_2D_ARRAY).
+- `sprites: { image, regions: { '<thing>/<anim>_<angle>_<frame>': {x,y,w,h} } }` — angle omitted parts (5-7) mean
+  mirror of 8-angle (3→5, 2→6, 1→7); 1-angle sprites use angle 0.
+- `hud: { image, regions: { 'weapons/<weapon>_<state>_<frame>': ..., 'icons/<name>': ..., 'faces/<name>': ... } }`.
+- `sounds: { name: dataURL }` (optional recorded audio).
+Missing regions render as a magenta box (engine) so gaps are obvious.
+
+Names (world draws all of these; combat/engine/ui use exactly these):
+- Enemies: `shredder`, `grunge`, `blues`, `windmill`, `lefty` (boss). Anims: `idle walk attack pain death` (8 angles).
+- NPCs: `drummer` (anim `play`), `bassist` (anims `play`, `hide`).
+- Pickups (1 angle, anim `idle`): `nachos` (+20 stamina), `energy_drink` (+40 mojo), `picks` (+15 mojo),
+  `leather_jacket` (+50 leather), `key_pass`, `power_encore`, `weapon_twang_gun`, `weapon_low_end`.
+- Props (1 angle, `idle`): `amp_stack`, `drum_kit`, `mic_stand`, `bar_stool`, `table`, `disco_ball`, `toilet`,
+  `neon_sign`, `speaker`, `van`, `crate`, `trash_can`.
+- Projectiles/fx (1 angle): `bolt_chord`, `note_pellet`, `bass_wave`, `enemy_arpeggio`, `enemy_bent_note`, `enemy_flame`,
+  `fx_puff`, `fx_spark`, `fx_picks`, `fx_glitter`, `fx_hairspray`.
+- Weapons (HUD view sprites, states `idle`(1) `fire`(3) `bash`(4)): `old_faithful`, `twang_gun`, `low_end`.
+- HUD icons: `stamina`, `leather`, `mojo`, `hype`, `pass`, `encore`; faces: `face_ok`, `face_hurt`, `face_rock`.
+Textures: free names chosen by world (e.g. `brick_black`, `poster_wall`, `stage_boards`, `checker_floor`, `bar_wood`,
+`tile_bathroom`, `alley_brick`, `metal_door`, `ceiling_tiles`, `carpet_sticky`), listed in the level legend.
+
+### C7. Game, weapons, enemies (owner combat)
+- `SD.game`: `start(levelId)`, `restart()`, `state` (`'title'|'playing'|'paused'|'dead'|'end'`), `stats`
+  `{kills, totalKills, secrets, totalSecrets, time, bestCombo, hypePeak}`, `debug: {give, god, spawn}`.
+- `SD.WEAPONS[id] = { id, slot, name, cost, cooldown, power: {...}, bash: { damage, range, cooldown, knockback },
+  instrument: 'electric'|'banjo'|'bass' }`; `SD.ENEMIES[type] = { hp, speed, ... }`. Tuning lives only in these tables.
+
+### C8. Events (`SD.emit`; payload fields; who emits)
+combat: `shot {weapon, instrument, x,y,z, intensity}` · `bash {weapon, hit}` · `hit {id, type, damage, x,y,z, smash}` ·
+`kill {id, type, x,y,z, smash}` · `player_hurt {damage, fromAngle}` · `player_dead` · `pickup {type, amount}` ·
+`weapon_switch {weapon}` · `enemy_alert {id,type,x,y,z}` · `enemy_windup {id,type,x,y,z}` · `enemy_attack {id,type,x,y,z}` ·
+`wave_start {index,total}` · `wave_clear {index}` · `phase {name}` (intro, waves, find_pass, boss, escape, done) ·
+`boss_phase {n}` · `powerup {type, on}` · `hype_full` · `door {cx,cy, open, locked}` · `secret {count}` ·
+`say {text}` · `level_start {id}` · `level_end {stats}` · `shake {amount}` · `flash {color:[r,g,b], amount}` ·
+`sfx {name, x?,y?,z?}` (misc: `jump land jumppad glass_break lift door_locked`).
+core: `beat {n, bar, beatInBar}`. Engine handles `shake` and `flash`; audio and ui listen to whatever they need.
 
 ## Testing
 `npm install` once, then `node tests/run-all.js` (Playwright + Chromium, WebGL via SwiftShader; see

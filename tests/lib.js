@@ -13,7 +13,7 @@ async function open(opts = {}) {
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
   const query = opts.query == null ? 'test=1' : opts.query;
   await page.goto('file://' + path.join(ROOT, 'index.html') + (query ? '?' + query : ''));
-  await page.waitForFunction(() => window.SD && window.SD.debug);
+  await page.waitForFunction(() => window.SD && window.SD.ready, null, { timeout: opts.timeout || 30000 });
   return { browser, page, errors, close: () => browser.close() };
 }
 
