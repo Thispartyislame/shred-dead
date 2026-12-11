@@ -145,7 +145,7 @@ var SD = window.SD || {};
     if (G.releaseToken) G.releaseToken(e);
     var z = e.z + e.height * 0.5;
     G.emit('kill', { id: e.id, type: e.type, x: e.x, y: e.y, z: z, smash: !!smash });
-    st.kills++;
+    if (!e.summoner) st.kills++;
     p.combo = p.comboT > 0 ? p.combo + 1 : 1;
     p.comboT = H.comboWindow;
     if (p.combo > st.bestCombo) st.bestCombo = p.combo;
@@ -155,7 +155,17 @@ var SD = window.SD || {};
       G.fxBurst('fx_spark', e.x, e.y, z, 8, 1.4);
       G.emit('shake', { amount: 0.35 });
     }
-    if (def.boss) G.emit('shake', { amount: 1 });
+    if (def.boss) {
+      G.emit('shake', { amount: 1 });
+      // his roadies vanish in a puff of glitter when the boss goes down
+      SD.world.entities.forEach(function (o) {
+        if (o.kind === 'enemy' && !o.dead && o.summoner === e.id) {
+          o.dead = true; o.hp = 0; o.state = 'dead'; G.releaseToken && G.releaseToken(o);
+          G.fxBurst('fx_glitter', o.x, o.y, o.z + o.height * 0.5, 8);
+          G.remove(o);
+        }
+      });
+    }
     G.addHype(smash ? H.smash : H.kill);
   };
 

@@ -28,8 +28,10 @@ SD.audio = SD.audio || {};
     rig.master.connect(comp); comp.connect(limiter); limiter.connect(clip); clip.connect(ctx.destination);
     rig.music = ctx.createGain(); rig.music.connect(rig.master);
     rig.sfx = ctx.createGain(); rig.sfx.connect(rig.master);
-    rig.drums = ctx.createGain(); rig.drums.gain.value = 0.75; rig.drums.connect(rig.music);
-    rig.band = ctx.createGain(); rig.band.gain.value = 0.65; rig.band.connect(rig.music);
+    // duck: the band dips a few dB under each player shot so attacks cut through (see A.duck)
+    rig.duck = ctx.createGain(); rig.duck.connect(rig.music);
+    rig.drums = ctx.createGain(); rig.drums.gain.value = 0.55; rig.drums.connect(rig.duck);
+    rig.band = ctx.createGain(); rig.band.gain.value = 0.5; rig.band.connect(rig.duck);
     // Noise buffer (2 s white noise), shared.
     var len = Math.floor(rig.sr * 2), nb = ctx.createBuffer(1, len, rig.sr), d = nb.getChannelData(0), r = new Lcg(777);
     for (var j = 0; j < len; j++) d[j] = r.next() * 2 - 1;
@@ -96,7 +98,7 @@ SD.audio = SD.audio || {};
   var MODELS = {
     electric: { name: 'electric', dur: 1.4, t60: 1.6, bright: 0.85, pick: 0.12, damp: 0.6 },
     mute:     { name: 'mute', dur: 0.22, t60: 0.14, bright: 0.45, pick: 0.15, damp: 1 },   // palm-muted chug
-    banjo:    { name: 'banjo', dur: 0.5, t60: 0.38, bright: 1, pick: 0.08, damp: 0.25 },
+    banjo:    { name: 'banjo', dur: 0.55, t60: 0.45, bright: 0.6, pick: 0.08, damp: 0.25 },
     bass:     { name: 'bass', dur: 1.6, t60: 1.8, bright: 0.35, pick: 0.2, damp: 1 },
     uke:      { name: 'uke', dur: 0.6, t60: 0.5, bright: 0.7, pick: 0.2, damp: 0.8 },
     harp:     { name: 'harp', dur: 2.4, t60: 2.5, bright: 0.55, pick: 0.25, damp: 0.6 },
@@ -249,7 +251,15 @@ SD.audio = SD.audio || {};
     }
   }
 
-  A.synth = { Lcg: Lcg, makeRig: makeRig, driveCurve: driveCurve, renderPluck: renderPluck, pluckBuffer: pluckBuffer,
+  // Sidechain-style duck of the band (not the crowd/sfx) at time t: -depth dB, back over ~0.2 s.
+  function duck(rig, t, depthDb) {
+    var g = rig.duck.gain, lo = Math.pow(10, -(depthDb || 4) / 20);
+    g.cancelScheduledValues(t);
+    g.setTargetAtTime(lo, t, 0.004);
+    g.setTargetAtTime(1, t + 0.05, 0.09);
+  }
+
+  A.synth = { duck: duck, Lcg: Lcg, makeRig: makeRig, driveCurve: driveCurve, renderPluck: renderPluck, pluckBuffer: pluckBuffer,
     MODELS: MODELS, tone: tone, noise: noise, pluck: pluck, filt: filt, env: env,
     kick: kick, snare: snare, hat: hat, crash: crash, tom: tom, sticks: sticks, spatial: spatial, placeSpatial: placeSpatial };
 })(SD.audio);

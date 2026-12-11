@@ -3,7 +3,7 @@
 var SD = window.SD || {};
 SD.ui = SD.ui || {};
 (function (U) {
-  var W = 640, H = 360, BAR_H = 34, BAR_Y = H - BAR_H;
+  var W = 640, H = 360, BAR_H = 40, BAR_Y = H - BAR_H;
   var F = function () { return U.font; };
   var hud = U.hud = { canvas: null, ctx: null, atlas: null, atlasOk: false };
   var st = {
@@ -41,11 +41,25 @@ SD.ui = SD.ui || {};
   };
 
   // ---- Events -------------------------------------------------------------------------------------------
+  // Messages: one line on screen at a time. Long text is split into lines that follow each other; at most
+  // four lines wait in the queue (oldest dropped). Each line stays ~1-3 s depending on its length.
+  st.queue = [];
   function toast(text, opts) {
     opts = opts || {};
-    st.toasts.push({ text: String(text), t: now(), life: opts.life || 3.5, color: opts.color || '#fff' });
-    if (st.toasts.length > 3) st.toasts.shift();
+    var sentences = String(text).toUpperCase().match(/[^.!?]+[.!?]*\s*/g) || [String(text)];
+    var lines = [];                    // split at sentence ends first, so a line never stops mid-sentence if avoidable
+    sentences.forEach(function (sn) {
+      var cur = lines.length ? lines[lines.length - 1] : null;
+      sn = sn.trim(); if (!sn) return;
+      if (cur != null && (cur + ' ' + sn).length <= TOAST_CHARS && cur.length < 24) lines[lines.length - 1] = cur + ' ' + sn;
+      else F().wrap(sn, TOAST_CHARS).forEach(function (l) { lines.push(l); });
+    });
+    lines.forEach(function (line) {
+      st.queue.push({ text: line, life: opts.life || Math.min(3, 1 + 0.045 * line.length), color: opts.color || '#fff' });
+    });
+    while (st.queue.length > 4) st.queue.shift();
   }
+  var TOAST_CHARS = 50;
   hud.toast = toast;
   var PICK_TEXT = { nachos: ['STAMINA', '#ff6a5a'], energy_drink: ['MOJO', '#5ae0ff'], picks: ['MOJO', '#5ae0ff'],
     leather_jacket: ['LEATHER', '#d9a066'], key_pass: ['BACKSTAGE PASS!', '#ffe14d'], power_encore: ['ENCORE!', '#ff4dd2'],
@@ -76,9 +90,10 @@ SD.ui = SD.ui || {};
       toast('SECRET FOUND! ' + ((e && e.count) || '') + (tot ? '/' + tot : ''), { color: '#ffe14d' });
     });
     SD.on('boss_phase', function () { st.bossOn = true; });
+    SD.on('player_dead', function () { st.toasts = []; st.queue = []; st.banner = null; st.pickups = []; st.hurts = []; try { hud.draw(1, 0); } catch (e) {} });
     SD.on('powerup', function (e) { if (e && e.type === 'encore' && e.on) st.banner = { text: 'ENCORE!', sub: 'THE CROWD GOES WILD', t: now(), color: '#ffe14d' }; });
     SD.on('level_start', function () {
-      st.toasts = []; st.pickups = []; st.hurts = []; st.banner = null; st.bossOn = false; st.bossMax = 0;
+      st.toasts = []; st.queue = []; st.pickups = []; st.hurts = []; st.banner = null; st.bossOn = false; st.bossMax = 0;
       st.fireT = st.bashT = st.switchT = st.hurtT = -9; st.switchTo = null; st.shown = null; st.lastX = null;
     });
   }
@@ -96,11 +111,14 @@ SD.ui = SD.ui || {};
     if (!st.shown) st.shown = p.weapon;
     if (st.switchTo == null && p.weapon && p.weapon !== st.shown) { st.switchTo = p.weapon; st.switchT = t; }
     updateBob(p, alpha, realDt);
-    if (!p.dead) { drawWeapon(g, p, t); drawCrosshair(g, p); }
-    drawHurt(g, p, t);
+    if (!p.dead) { drawWeapon(g, p, t); drawCrosshair(g, p); drawHurt(g, p, t); }
+    st.obj = null;
     if ((p.powerups && p.powerups.encore) > 0) drawEncoreFrame(g, t);
     hud.rects = [];
     drawBar(g, p, t);
+    // The game clock stops on death / level end, so timed overlays would never expire: drop them.
+    if (p.dead || (SD.game && SD.game.state === 'dead')) { st.toasts = []; st.queue = []; st.banner = null; st.pickups = []; st.hurts = []; return; }
+    drawObjective(g, p, t, alpha);
     drawBoss(g, t);
     var ty = drawToasts(g, t);
     drawBanner(g, t, ty);
@@ -141,7 +159,7 @@ SD.ui = SD.ui || {};
     if (r) {
       var sc = r.h <= 100 ? 2 : 1;                 // tiny sprites get doubled, big ones drawn 1:1
       var w = r.w * sc, h = r.h * sc;
-      var x = W / 2 - w / 2 + bx + 40 * 0, y = BAR_Y + 8 - h + by + wf.dy;
+      var x = W / 2 - w / 2 + bx, y = BAR_Y + 2 - h + by + wf.dy;   // bottom edge sits on the bar's neon trim
       if (flash) drawMuzzle(g, W / 2 + bx, y + 4, id);
       blit(g, region(name) ? name : 'weapons/' + id + '_idle_0', x, y, w, h);
     } else {
@@ -211,32 +229,30 @@ SD.ui = SD.ui || {};
     g.fillStyle = col; g.fillRect(x + 1, y + 1, 14, 14); g.fillStyle = '#000'; g.fillRect(x + 1, y + 15, 14, 1);
     F().draw(g, glyph, x + 8, y + 5, { align: 'center', color: '#000', shadow: false });
   }
-  function stat(g, x, w, label, val, col, iconName, glyph, low) {
+  // Bar: no tiny text labels; icons + big numbers (scale 3) so it reads at any window size.
+  function stat(g, x, w, val, col, iconName, glyph, low) {
     panel(g, x, w);
-    icon(g, iconName, x + 4, BAR_Y + 12, col, glyph);
-    F().draw(g, label, x + 24, BAR_Y + 7, { color: '#a58fc4' });
+    icon(g, iconName, x + 5, BAR_Y + 13, col, glyph);
     var blink = low && (Math.floor(now() * 4) % 2 === 0);
-    F().draw(g, String(Math.max(0, Math.round(val))), x + 24, BAR_Y + 17, { scale: 2, color: blink ? '#ff2a2a' : col });
+    F().draw(g, String(Math.max(0, Math.round(val))), x + 25, BAR_Y + 10, { scale: 3, color: blink ? '#ff2a2a' : col });
   }
   function drawBar(g, p, t) {
     g.fillStyle = '#05020a'; g.fillRect(0, BAR_Y, W, BAR_H);
     g.fillStyle = '#ff2fa0'; g.fillRect(0, BAR_Y, W, 2);                    // neon trim
     g.fillStyle = '#5a10ff'; g.fillRect(0, BAR_Y + 2, W, 1);
-    stat(g, 2, 96, 'STAMINA', p.stamina, '#ff6a5a', 'stamina', '+', p.stamina < 25);
-    stat(g, 100, 96, 'LEATHER', p.leather, '#d9a066', 'leather', 'L', false);
-    stat(g, 198, 96, 'MOJO', p.mojo, '#5ae0ff', 'mojo', 'M', p.mojo < 10);
+    stat(g, 2, 84, p.stamina, '#ff6a5a', 'stamina', '+', p.stamina < 25);
+    stat(g, 88, 84, p.leather, '#d9a066', 'leather', 'L', false);
+    stat(g, 174, 84, p.mojo, '#5ae0ff', 'mojo', 'M', p.mojo < 10);
     // face
-    panel(g, 296, 48);
+    panel(g, 260, 44);
     var enc = p.powerups && p.powerups.encore > 0;
     var face = p.dead ? 'face_hurt' : (enc || p.hype >= 80) ? 'face_rock' : (p.stamina < 35 || t - st.hurtT < 0.4) ? 'face_hurt' : 'face_ok';
-    if (!blit(g, 'faces/' + face, 304, BAR_Y + 4, 32, 28)) fallbackFace(g, face, 304, BAR_Y + 4);
-    // hype
-    panel(g, 346, 150);
-    var hx = 350, hy = BAR_Y + 7;
-    icon(g, 'hype', hx, BAR_Y + 12, '#ff4dd2', 'H');
-    F().draw(g, enc ? 'ENCORE!' : 'HYPE', hx + 20, hy, { color: enc ? '#ffe14d' : '#a58fc4' });
-    if (p.combo >= 2) F().draw(g, 'COMBO X' + p.combo, hx + 141, hy, { align: 'right', color: '#9dff6a' });
-    var bw = 120, bh = 10, by2 = BAR_Y + 19, bx2 = hx + 20;
+    if (!blit(g, 'faces/' + face, 266, BAR_Y + 5, 32, 32)) fallbackFace(g, face, 266, BAR_Y + 7);
+    // hype meter; right of it the combo (X4) or, during an Encore, the seconds left
+    var hx = 306;
+    panel(g, hx, 166);
+    icon(g, enc ? 'encore' : 'hype', hx + 5, BAR_Y + 13, '#ff4dd2', 'H');
+    var bw = 100, bh = 14, by2 = BAR_Y + 14, bx2 = hx + 25;
     g.fillStyle = '#000'; g.fillRect(bx2 - 1, by2 - 1, bw + 2, bh + 2);
     g.fillStyle = '#2a1840'; g.fillRect(bx2, by2, bw, bh);
     var frac, col;
@@ -247,20 +263,22 @@ SD.ui = SD.ui || {};
     } else { frac = Math.max(0, Math.min(1, (p.hype || 0) / 100)); col = frac >= 0.8 ? '#ff4dd2' : '#c03aff'; }
     g.fillStyle = col; g.fillRect(bx2, by2, Math.round(bw * frac), bh);
     g.fillStyle = 'rgba(255,255,255,0.35)'; g.fillRect(bx2, by2, Math.round(bw * frac), 2);
-    for (var i = 1; i < 10; i++) { g.fillStyle = '#05020a'; g.fillRect(bx2 + i * 12, by2, 1, bh); }
-    if (enc) F().draw(g, Math.ceil(p.powerups.encore) + 'S', bx2 + bw / 2, by2 + 2, { align: 'center', color: '#000', shadow: false });
-    // instrument
-    panel(g, 498, 96);
+    for (var i = 1; i < 10; i++) { g.fillStyle = '#05020a'; g.fillRect(bx2 + i * 10, by2, 1, bh); }
+    if (enc) F().draw(g, Math.ceil(p.powerups.encore) + 'S', hx + 162, BAR_Y + 14, { scale: 2, align: 'right', color: '#ffe14d' });
+    else if (p.combo >= 2) F().draw(g, 'X' + Math.min(99, p.combo), hx + 162, BAR_Y + 14, { scale: 2, align: 'right', color: '#9dff6a' });
+    // instrument: slot number + name (two short lines)
+    var wx = 474;
+    panel(g, wx, 128);
     var wdef = SD.WEAPONS && SD.WEAPONS[p.weapon];
     var wname = wdef ? wdef.name : String(p.weapon || '').replace(/_/g, ' ');
-    F().draw(g, 'SLOT ' + (wdef ? wdef.slot : '-'), 502, BAR_Y + 7, { color: '#a58fc4' });
-    var lines = F().wrap(String(wname).toUpperCase(), 15);
-    for (var li = 0; li < Math.min(2, lines.length); li++) F().draw(g, lines[li], 502, BAR_Y + 17 + li * 8, { color: '#9dff6a' });
-    // keys
-    panel(g, 596, 42);
-    F().draw(g, 'KEY', 600, BAR_Y + 7, { color: '#a58fc4' });
-    if (p.keys && p.keys.pass) { if (!blit(g, 'icons/pass', 609, BAR_Y + 15, 16, 16)) { g.fillStyle = '#ffe14d'; g.fillRect(610, BAR_Y + 16, 14, 14); F().draw(g, 'P', 617, BAR_Y + 20, { align: 'center', color: '#000', shadow: false }); } }
-    else { g.fillStyle = '#2a1840'; g.fillRect(610, BAR_Y + 16, 14, 14); g.fillStyle = '#120a1c'; g.fillRect(612, BAR_Y + 18, 10, 10); }
+    F().draw(g, String(wdef ? wdef.slot : '-'), wx + 5, BAR_Y + 10, { scale: 3, color: '#a58fc4' });
+    var lines = F().wrap(String(wname).toUpperCase(), 8).slice(0, 2);
+    var ly = lines.length > 1 ? BAR_Y + 7 : BAR_Y + 14;
+    for (var li = 0; li < lines.length; li++) F().draw(g, lines[li].slice(0, 8), wx + 26, ly + li * 16, { scale: 2, color: '#9dff6a' });
+    // key slot
+    panel(g, 604, 34);
+    if (p.keys && p.keys.pass) { if (!blit(g, 'icons/pass', 613, BAR_Y + 13, 16, 16)) { g.fillStyle = '#ffe14d'; g.fillRect(614, BAR_Y + 14, 14, 14); F().draw(g, 'P', 621, BAR_Y + 18, { align: 'center', color: '#000', shadow: false }); } }
+    else { g.fillStyle = '#2a1840'; g.fillRect(614, BAR_Y + 14, 14, 14); g.fillStyle = '#120a1c'; g.fillRect(616, BAR_Y + 16, 10, 10); }
   }
   function fallbackFace(g, face, x, y) {
     g.fillStyle = '#e8b48a'; g.fillRect(x + 6, y + 3, 20, 22);
@@ -271,12 +289,66 @@ SD.ui = SD.ui || {};
     else { g.fillRect(x + 10, y + 9, 3, 3); g.fillRect(x + 19, y + 9, 3, 3); g.fillRect(x + 12, y + 18, 8, 2); }
   }
 
+  // ---- Objective pointer -------------------------------------------------------------------------------------
+  // find_pass -> the Backstage Pass pickup, return -> the 'stage' trigger, escape -> the 'exit' trigger.
+  // A chunky arrow on an ellipse around the crosshair (well clear of the centre), pointing the way relative to
+  // where the player faces, with a label + distance. Fades out when the target is in view and close.
+  function trigCentre(id) {
+    var tr = ((SD.world && SD.world.level && SD.world.level.triggers) || []).filter(function (r) { return r.id === id; })[0];
+    return tr ? { x: (tr.x0 + tr.x1 + 1) / 2, y: (tr.y0 + tr.y1 + 1) / 2 } : null;
+  }
+  hud.objective = function () {
+    var ph = SD.world && SD.world.phase, tgt = null, label = '';
+    if (ph === 'find_pass') {
+      var ents = SD.world.entities || [];
+      for (var i = 0; i < ents.length; i++) { var e = ents[i]; if (e.type === 'key_pass' && !e.dead && !e.hidden) { tgt = { x: e.x, y: e.y }; break; } }
+      label = 'PASS';
+    } else if (ph === 'return') { tgt = trigCentre('stage'); label = 'STAGE'; }
+    else if (ph === 'escape') { tgt = trigCentre('exit'); label = 'VAN'; }
+    return tgt ? { x: tgt.x, y: tgt.y, label: label } : null;
+  };
+  function drawObjective(g, p, t, alpha) {
+    var o = hud.objective(); if (!o) return;
+    var a = alpha == null ? 1 : alpha;
+    var px = p.px != null ? p.px + (p.x - p.px) * a : p.x, py = p.py != null ? p.py + (p.y - p.py) * a : p.y;
+    var dx = o.x - px, dy = o.y - py, dist = Math.sqrt(dx * dx + dy * dy);
+    var rel = Math.atan2(dy, dx) - (p.angle || 0);
+    while (rel > Math.PI) rel -= 2 * Math.PI;
+    while (rel < -Math.PI) rel += 2 * Math.PI;
+    var sx = Math.sin(rel), sy = -Math.cos(rel);              // screen: forward = up, right = +x
+    var hfov = ((SD.settings && SD.settings.fov) || 90) * Math.PI / 360;
+    var inView = Math.abs(rel) < hfov * 0.8;
+    var vis = inView ? Math.max(0, Math.min(1, (dist - 2.5) / 4)) : 1;
+    st.obj = { label: o.label, dist: dist, rel: rel, dirX: sx, dirY: sy, alpha: vis };
+    if (vis <= 0.02) return;
+    var cx = W / 2, cy = H / 2, rx = 132, ry = 70;
+    var ax = cx + sx * rx, ay = cy + sy * ry, ang = Math.atan2(sy * ry, sx * rx);
+    g.save();
+    g.globalAlpha = vis * (0.75 + 0.2 * Math.sin(t * 5));
+    g.translate(Math.round(ax), Math.round(ay)); g.rotate(ang); g.scale(1.6, 1.6);
+    // chunky arrow: shaft blocks + head, dark outline first
+    var blocks = [[-8, -2, 8, 4], [0, -6, 3, 12], [3, -4, 3, 8], [6, -2, 3, 4]];
+    g.fillStyle = '#000'; blocks.forEach(function (b) { g.fillRect(b[0] - 1, b[1] - 1, b[2] + 2, b[3] + 2); });
+    g.fillStyle = '#ffe14d'; blocks.forEach(function (b) { g.fillRect(b[0], b[1], b[2], b[3]); });
+    g.restore();
+    var txt = o.label + ' ' + Math.round(dist) + 'M';
+    var tw = F().width(txt, 2), lx = Math.round(cx + sx * (rx - 18) - tw / 2 - sx * tw * 0.5), ly = Math.round(cy + sy * (ry - 20) - 7);
+    lx = Math.max(4, Math.min(W - tw - 4, lx));
+    g.globalAlpha = vis * 0.9;
+    g.fillStyle = 'rgba(5,2,10,0.55)'; g.fillRect(lx - 3, ly - 3, tw + 6, 20);
+    F().draw(g, txt, lx, ly, { scale: 2, color: '#ffe14d' });
+    g.globalAlpha = 1;
+  }
+
   // ---- Boss bar, banner, toasts ---------------------------------------------------------------------------
   function drawBoss(g, t) {
     if (!st.bossOn) return;
     var ents = (SD.world && SD.world.entities) || [], boss = null;
-    for (var i = 0; i < ents.length; i++) { var e = ents[i]; if (e.kind === 'enemy' && SD.ENEMIES && SD.ENEMIES[e.type] && SD.ENEMIES[e.type].boss) { boss = e; break; } }
-    if (!boss && (SD.world && SD.world.phase) !== 'boss') { st.bossOn = false; return; }
+    if ((SD.world && SD.world.phase) !== 'boss') { st.bossOn = false; return; }
+    for (var i = 0; i < ents.length; i++) {
+      var e = ents[i];
+      if (e.kind === 'enemy' && !e.dead && !(e.hp <= 0) && SD.ENEMIES && SD.ENEMIES[e.type] && SD.ENEMIES[e.type].boss) { boss = e; break; }
+    }
     if (!boss) return;
     var def = SD.ENEMIES[boss.type], max = Math.max(st.bossMax, def.hp || 1, boss.hp || 0); st.bossMax = max;
     var frac = Math.max(0, Math.min(1, (boss.hp || 0) / max));
@@ -290,19 +362,19 @@ SD.ui = SD.ui || {};
   }
   function drawBanner(g, t, minY) {
     var b = st.banner; if (!b) return;
-    var age = t - b.t; if (age < 0 || age > 2.4) { st.banner = null; return; }
-    var pop = age < 0.12 ? 2 + (1 - age / 0.12) * 2 : 4;   // slams in
-    var y = Math.max(96, (minY || 0) + 10);
+    var age = t - b.t; if (age < 0 || age > 1.8) { st.banner = null; return; }
+    var pop = age < 0.1 ? 4 : 3;                         // slams in, then settles
+    var y = Math.max(40, (minY || 0) + 8);
     var bw = Math.max(F().width(b.text, 4), b.sub ? F().width(b.sub, 2) : 0);
-    rect('banner', W / 2 - bw / 2, y, bw, b.sub ? 50 : 28);
-    if (age > 2 && Math.floor(age * 12) % 2) return;     // blink out
+    rect('banner', W / 2 - bw / 2, y, bw, b.sub ? 42 : 28);
+    if (age > 1.5 && Math.floor(age * 12) % 2) return;   // blink out
     F().draw(g, b.text, W / 2, y, { scale: Math.round(pop), align: 'center', color: b.color, shadow: '#2b00ff' });
-    if (b.sub) F().draw(g, b.sub, W / 2, y + 36, { scale: 2, align: 'center', color: '#fff' });
+    if (b.sub) F().draw(g, b.sub, W / 2, y + 27, { scale: 2, align: 'center', color: '#fff' });
   }
-  function drawToasts(g, t) { // -> bottom y of the toast stack
+  function drawToasts(g, t) { // -> bottom y of the message line
     var y = st.bossOn ? 32 : 10;
     st.toasts = st.toasts.filter(function (o) { return t - o.t <= o.life && t >= o.t; });
-    while (st.toasts.length > 2) st.toasts.shift();          // at most two messages on screen
+    if (!st.toasts.length && st.queue.length) { var nx = st.queue.shift(); nx.t = t; st.toasts.push(nx); }
     for (var i = 0; i < st.toasts.length; i++) {
       var o = st.toasts[i], lines = F().wrap(o.text, 48);
       var a = Math.min(1, (o.life - (t - o.t)) / 0.4);

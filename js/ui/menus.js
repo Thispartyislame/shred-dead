@@ -7,10 +7,21 @@ SD.ui = SD.ui || {};
   var LEVEL = 'gig';
 
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  // Death / level-end screens ignore input for the first second, and mouse clicks must be a fresh press
+  // (pointer went down after the screen was up a second), so a held fire button can't skip them.
+  var GUARD_MS = 1000;
+  function guarded(e) {
+    if (M.screen !== 'death' && M.screen !== 'end') return false;
+    var ready = M.opened + GUARD_MS;
+    if (performance.now() < ready) return true;
+    if (e && e.detail > 0 && !(M.lastDown > ready)) return true;     // mouse click without a fresh press
+    return false;
+  }
+  M.guarded = guarded;
   function button(label, fn, cls) {
     var b = el('button', 'btn' + (cls ? ' ' + cls : ''), label);
     b.type = 'button'; b.setAttribute('data-nav', '1');
-    b.addEventListener('click', function (e) { e.stopPropagation(); fn(e); });
+    b.addEventListener('click', function (e) { e.stopPropagation(); if (guarded(e)) return; fn(e); });
     b.addEventListener('mouseenter', function () { b.focus({ preventScroll: true }); });
     return b;
   }
@@ -86,7 +97,8 @@ SD.ui = SD.ui || {};
     st.volume = st.volume || {};
     ['master', 'music', 'sfx'].forEach(function (k) {
       m.appendChild(slider((k === 'sfx' ? 'EFFECTS' : k.toUpperCase()) + ' VOLUME', 0, 1, 0.05, st.volume[k] == null ? 0.8 : st.volume[k],
-        function (v) { st.volume[k] = v; }, function (v) { return Math.round(v * 100) + '%'; }, 'vol-' + k));
+        function (v) { st.volume[k] = v; }, function (v) { return Math.round(v * 100) + '%'; }, 'vol-' + k,
+        function () { try { if (SD.audio && SD.audio.preview) SD.audio.preview(k === 'music' ? 'music' : 'sfx'); } catch (e) {} }));
     });
     m.appendChild(button('KEY BINDINGS', function () { M.push('controls'); }));
     m.appendChild(button('BACK', M.back));
@@ -156,7 +168,7 @@ SD.ui = SD.ui || {};
     m.appendChild(button('QUIT TO TITLE', M.quit));
     s.appendChild(m);
     s.appendChild(el('p', 'hint', 'CLICK ANYWHERE TO GET BACK UP THERE'));
-    s.addEventListener('click', function (e) { if (e.target === s || e.target.tagName !== 'BUTTON') M.restart(); });
+    s.addEventListener('click', function (e) { if (e.target.tagName !== 'BUTTON' && !guarded(e)) M.restart(); });
   };
   function fmtTime(t) { t = Math.max(0, Math.floor(t || 0)); return Math.floor(t / 60) + ':' + ('0' + (t % 60)).slice(-2); }
   SCREENS.end = function (s, stats) {
@@ -179,13 +191,14 @@ SD.ui = SD.ui || {};
   };
 
   // ---- Widgets -----------------------------------------------------------------------------------------
-  function slider(label, min, max, step, val, set, fmt, id) {
+  function slider(label, min, max, step, val, set, fmt, id, onChange) {
     var row = el('label', 'opt');
     row.appendChild(el('span', 'lbl', label));
     var inp = el('input'); inp.type = 'range'; inp.min = min; inp.max = max; inp.step = step; inp.value = val;
     inp.setAttribute('data-nav', '1'); inp.id = 'opt-' + id;
     var out = el('span', 'val', fmt(+val));
     inp.addEventListener('input', function () { var v = +inp.value; set(v); out.textContent = fmt(v); applySettings(); });
+    if (onChange) inp.addEventListener('change', onChange);   // on release / key step: preview the sound
     inp.addEventListener('mouseenter', function () { inp.focus({ preventScroll: true }); });
     row.appendChild(inp); row.appendChild(out);
     return row;
@@ -208,7 +221,7 @@ SD.ui = SD.ui || {};
     var box = el('div', 'box');
     s.appendChild(box);
     SCREENS[name](box, data);
-    if (name === 'death') { s.addEventListener('click', function (e) { if (e.target === s) M.restart(); }); }
+    if (name === 'death') { s.addEventListener('click', function (e) { if (e.target === s && !guarded(e)) M.restart(); }); }
     M.root.appendChild(s);
     M.root.classList.add('on');
     if (name !== 'title') unlockPointer();
@@ -247,7 +260,10 @@ SD.ui = SD.ui || {};
         if (c === 'ArrowUp' || (c === 'KeyW' && e.target.tagName !== 'INPUT')) { e.preventDefault(); move(-1); }
         else if (c === 'ArrowDown' || (c === 'KeyS' && e.target.tagName !== 'INPUT') || (c === 'Tab' && !e.shiftKey)) { e.preventDefault(); move(1); }
         else if (c === 'Tab' && e.shiftKey) { e.preventDefault(); move(-1); }
-        else if (c === 'Escape' || (c === 'KeyP' && M.screen === 'pause')) {
+        else if ((M.screen === 'death' || M.screen === 'end') && (e.repeat || guarded(e)) && (c === 'Enter' || c === 'Space' || c === 'NumpadEnter')) {
+          e.preventDefault();                       // held / too-early keys don't press the focused button
+        }
+        else if (c === 'Escape' || (M.screen === 'pause' && isPauseKey(c))) {
           e.preventDefault();
           if (M.screen !== 'pause' || performance.now() - M.opened > 250) M.back(); // ignore the Esc that just released pointer lock
         } else if ((c === 'Enter' || c === 'NumpadEnter') && M.screen === 'death' && document.activeElement === document.body) M.restart();
@@ -256,6 +272,7 @@ SD.ui = SD.ui || {};
       // in game: pause key opens the pause menu
       if (!e.repeat && isPauseKey(e.code) && state() === 'playing' && !SD.paused) { e.preventDefault(); if (SD.setPaused) SD.setPaused(true); }
     }, true);
+    window.addEventListener('pointerdown', function () { M.lastDown = performance.now(); }, true);
     // mouse buttons and wheel while rebinding
     window.addEventListener('mousedown', function (e) {
       if (!M.binding || performance.now() - M.binding.t < 150) return;

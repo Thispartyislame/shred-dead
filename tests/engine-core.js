@@ -66,6 +66,18 @@ module.exports = async function () {
       SD.hitstop(100); const tb = SD.world.time, xb = e.x;
       SD.debug.step(100); out.hitstop = [SD.world.time - tb, e.x - xb];
       SD.debug.step(100); out.after = SD.world.time - tb > 0;
+      // hit-stop also re-saves every entity's previous position (no oscillation with render alpha)
+      SD.world.entities.push({ id: 2, kind: 'enemy', x: 5.5, y: 1.5, z: 0, angle: 0, radius: 0.3, height: 1 });
+      SD.debug.step(17); SD.hitstop(100); SD.debug.step(34);
+      out.hitstopInterp = SD.world.entities.every(en => en.px === en.x && en.py === en.y);
+      SD.debug.step(200);
+      // systems are sorted only when the list changes
+      let nameReads = 0;
+      const counted = { tick() {} }; Object.defineProperty(counted, 'name', { get() { nameReads++; return 'counted'; } });
+      SD.systems.push(counted); SD.debug.step(17);
+      const afterFirst = nameReads; SD.debug.step(170);
+      out.sortOnce = afterFirst > 0 && nameReads === afterFirst;
+      SD.systems.splice(SD.systems.indexOf(counted), 1);
       // pause: real loop ignores; step() still ticks in test mode
       SD.setPaused(true); const tp = SD.world.time; SD.debug.step(50); out.pausedStep = SD.world.time > tp; SD.setPaused(false);
       // not playing: no ticks
@@ -96,6 +108,8 @@ module.exports = async function () {
     check(r.idle === 0, 'time advanced in test mode without step: ' + r.idle);
     check(Math.abs(r.interp[0] - 3.5) < 1e-9 && Math.abs(r.interp[1] - 3.6) < 1e-9, 'interp copy ' + r.interp);
     check(r.hitstop[0] === 0 && r.hitstop[1] === 0 && r.after, 'hitstop ' + r.hitstop);
+    check(r.hitstopInterp, 'hitstop must keep px == x for every entity');
+    check(r.sortOnce, 'systems re-sorted every tick');
     check(r.pausedStep, 'step ticks while paused in test mode');
     check(r.deadSteps === 0 && r.deadTime === 0, 'no ticks when not playing');
     check(JSON.stringify(r.fire) === JSON.stringify([[true, true], [true, false], [true, false], [false, false]]), 'input down/pressed ' + JSON.stringify(r.fire));

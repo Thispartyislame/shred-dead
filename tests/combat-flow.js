@@ -71,6 +71,8 @@ const tests = {
     s.teleport(11.5, 7.5); s.step(0.2);
     check(p.keys.pass && SD.world.phase === 'boss', 'pass -> boss (phase ' + SD.world.phase + ')');
     const boss = SD.world.entities.find(e => e.type === 'lefty');
+    let summoned = 0; const spawnEnemy = SD.G.spawnEnemy;
+    SD.G.spawnEnemy = function (t, x, y, a, extra) { if (extra && extra.summoner) summoned++; return spawnEnemy.apply(this, arguments); };
     check(boss && boss.alerted, 'boss spawned at boss_spot and alerted');
     s.teleport(4.5, 3.5, 0);
     SD.game.debug.give('all');
@@ -78,7 +80,7 @@ const tests = {
     check(boss.dead, 'boss died, hp ' + boss.hp);
     const bp = s.events.filter(e => e.name === 'boss_phase').map(e => e.data.n).join(',');
     check(bp === '1,2,3', 'boss phases ' + bp);
-    check(SD.world.entities.some(e => e.summoner === boss.id), 'boss summoned roadies');
+    check(!SD.G.livingEnemies().some(e => e.summoner), 'roadies poof when the boss dies');
     fightUntil(s, () => SD.G.livingEnemies().length === 0, 30);
     s.step(0.1);
     check(SD.world.phase === 'escape', 'boss dead -> escape');
@@ -100,9 +102,9 @@ const tests = {
     check(!SD.world.entities.some(e => e.summoner === b.id), 'no summons in phase 1');
     check(s.events.some(e => e.name === 'enemy_windup' && e.data.attack === 'flame'), 'flame waves telegraphed');
     check(SD.world.entities.filter(e => e.type === 'enemy_flame').length > 0 || s.count('player_hurt') === 0, 'flames out');
-    G.damageEnemy(b, 1200 * 0.35); check(b.phase === 2 && s.last('boss_phase').n === 2, 'phase 2');
+    G.damageEnemy(b, b.maxHp * 0.35); check(b.phase === 2 && s.last('boss_phase').n === 2, 'phase 2');
     s.step(12); check(SD.world.entities.some(e => e.summoner === b.id), 'summons in phase 2');
-    G.damageEnemy(b, 1200 * 0.33); check(b.phase === 3 && s.last('boss_phase').n === 3, 'phase 3');
+    G.damageEnemy(b, b.maxHp * 0.33); check(b.phase === 3 && s.last('boss_phase').n === 3, 'phase 3');
     G.damageEnemy(b, 2000); check(b.dead && s.last('kill').type === 'lefty', 'boss dead');
   },
   'waves with no spawn points or empty spawns still complete'(real) {

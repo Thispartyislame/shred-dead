@@ -39,13 +39,19 @@ SD.ui = SD.ui || {};
   // opts: { color, scale, align: left|center|right, shadow: colour|false }
   function draw(ctx, text, x, y, o) {
     o = o || {};
-    text = String(text == null ? '' : text).toUpperCase();
+    text = clean(text);
     var s = o.scale || 1, w = width(text, s);
     if (o.align === 'center') x -= Math.floor(w / 2); else if (o.align === 'right') x -= w;
     x = Math.round(x); y = Math.round(y);
     if (o.shadow !== false) ctx.drawImage(render(text, o.shadow || '#000', s), x + Math.max(1, s >> 1), y + Math.max(1, s >> 1));
     ctx.drawImage(render(text, o.color || '#fff', s), x, y);
     return w;
+  }
+  // Upper-case and map typographic characters the font lacks (em dash, curly quotes, ellipsis) to ASCII.
+  function clean(text) {
+    return String(text == null ? '' : text).toUpperCase()
+      .replace(/[\u2012-\u2015]/g, '-').replace(/[\u2018\u2019\u201b`]/g, "'").replace(/[\u201c\u201d]/g, '"')
+      .replace(/\u2026/g, '...').replace(/\u00a0/g, ' ');
   }
   // Word wrap to lines of at most n chars.
   function wrap(text, n) {
@@ -54,5 +60,5 @@ SD.ui = SD.ui || {};
     if (cur) lines.push(cur);
     return lines;
   }
-  U.font = { draw: draw, width: width, wrap: wrap, GLYPHS: G };
+  U.font = { clean: clean, draw: draw, width: width, wrap: wrap, GLYPHS: G };
 })(SD.ui);

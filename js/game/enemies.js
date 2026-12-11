@@ -10,11 +10,36 @@ var SD = window.SD || {};
     var e = G.spawn('enemy', type, x, y, { angle: angle || 0, radius: d.radius, height: d.height, hp: d.hp, maxHp: d.hp,
       state: 'idle', stateT: 0, alerted: false, see: false, losT: SD.rand() * SD.ENEMY_CFG.losEvery,
       pathT: 0, path: null, cds: d.attacks.map(function () { return 0.5 + SD.rand(); }), phase: 1,
-      lastX: x, lastY: y, stuckT: 0 });
+      lastX: x, lastY: y, stuckT: 0, homeX: x, homeY: y });
     if (extra) for (var k in extra) e[k] = extra[k];
-    SD.game.stats.totalKills++;
+    if (!(extra && extra.summoner)) SD.game.stats.totalKills++; // boss summons don't count toward 100%
     if (d.boss) { G.bossSpawned = true; G.emit('boss_phase', { n: 1 }); }
+    if (d.arena) e.arena = G.buildArena(e.x, e.y, d.arena, d.height);
     return e;
+  };
+
+  // ---------- arena (boss leash) ----------
+  // Flood fill from the spawn cell over open cells (no doors, glass or walls) with ceil >= minCeil. Returns a mask.
+  G.buildArena = function (x, y, cfg, h) {
+    var w = SD.world, mask = new Uint8Array(w.w * w.h), sx = Math.floor(x), sy = Math.floor(y), stack = [sy * w.w + sx];
+    var ok = function (c) { return c && !c.solid && !c.door && !c.glass && (c.ch == null ? 2 : c.ch) >= cfg.minCeil && (c.sky || (c.ch - (c.fh || 0)) >= h); };
+    if (!ok(w.cells[stack[0]])) return null;
+    mask[stack[0]] = 1;
+    while (stack.length) {
+      var k = stack.pop(), cx = k % w.w, cy = (k - cx) / w.w;
+      for (var i = 0; i < 4; i++) {
+        var nx = cx + [1, -1, 0, 0][i], ny = cy + [0, 0, 1, -1][i];
+        if (nx < 0 || ny < 0 || nx >= w.w || ny >= w.h) continue;
+        var j = ny * w.w + nx;
+        if (!mask[j] && ok(w.cells[j])) { mask[j] = 1; stack.push(j); }
+      }
+    }
+    return mask;
+  };
+  G.inArena = function (e, x, y) {
+    if (!e.arena) return true;
+    var w = SD.world, cx = Math.floor(x), cy = Math.floor(y);
+    return cx >= 0 && cy >= 0 && cx < w.w && cy < w.h && e.arena[cy * w.w + cx] === 1;
   };
 
   // ---------- attack tokens ----------
@@ -43,7 +68,8 @@ var SD = window.SD || {};
   };
   G.enemyHurt = function (e, d) {
     if (d.boss) G.bossPhaseCheck(e, d);
-    if (e.state === 'charge' || SD.rand() >= d.painChance) return;
+    if (e.state === 'charge' || e.painCd > 0 || SD.rand() >= d.painChance) return;
+    e.painCd = d.painCooldown != null ? d.painCooldown : SD.ENEMY_CFG.painCooldown; // no stun-lock by rapid fire
     G.releaseToken(e);
     e.state = 'pain'; e.stateT = d.painTime; e.pending = null;
     G.setAnim(e, 'pain');
@@ -67,6 +93,7 @@ var SD = window.SD || {};
   G.enemyTick = function (e, dt) {
     var d = SD.ENEMIES[e.type], C = SD.ENEMY_CFG, p = SD.world.player;
     if (e.hitFlash > 0) e.hitFlash -= dt;
+    if (e.painCd > 0) e.painCd -= dt;
     // knockback velocity decays and moves the body (corpses slide too)
     var kv = Math.sqrt(e.vx * e.vx + e.vy * e.vy);
     if (kv > 0.01) {
@@ -111,6 +138,7 @@ var SD = window.SD || {};
           G.fireAttack(e, d, e.atk, toP);
           e.shotsLeft--;
           if (e.shotsLeft > 0) e.stateT = e.atk.gap; else G.recover(e);
+          if (e.shotsLeft > 0 && e.atk.kind === 'flame') G.emit('enemy_windup', { id: e.id, type: e.type, x: e.x, y: e.y, z: e.z + e.height * 0.6, attack: 'flame' });
         }
         break;
       case 'charge':
@@ -130,9 +158,17 @@ var SD = window.SD || {};
     var p = SD.world.player, C = SD.ENEMY_CFG, tx, ty, mx = 0, my = 0, spd = speedOf(e, d);
     if (e.see) {
       e.path = null;
-      if (d.keepAway && dist < d.keepAway * 0.6) { tx = e.x - Math.cos(toP); ty = e.y - Math.sin(toP); }       // back off
-      else if (d.keepAway && dist < d.keepAway) { var sa = toP + (e.id % 2 ? 1.57 : -1.57); tx = e.x + Math.cos(sa); ty = e.y + Math.sin(sa); spd *= 0.5; } // strafe
-      else { tx = p.x; ty = p.y; }
+      // ranged enemies keep some distance, but only step to spots that still see the player (no hiding by mistake)
+      var keeps = function (x, y) { return G.los(x, y, e.z + e.height * 0.85, p.x, p.y, p.z + p.eye); };
+      tx = p.x; ty = p.y;
+      if (d.keepAway && dist < d.keepAway * 0.6 && keeps(e.x - Math.cos(toP), e.y - Math.sin(toP))) { tx = e.x - Math.cos(toP); ty = e.y - Math.sin(toP); } // back off
+      else if (d.keepAway && dist < d.keepAway) { // strafe, flipping side when that side loses sight
+        var side = e.strafeSide || (e.id % 2 ? 1 : -1), sa = toP + side * 1.57;
+        if (!keeps(e.x + Math.cos(sa) * 0.6, e.y + Math.sin(sa) * 0.6)) { side = -side; sa = toP + side * 1.57; }
+        e.strafeSide = side;
+        if (keeps(e.x + Math.cos(sa) * 0.6, e.y + Math.sin(sa) * 0.6)) { tx = e.x + Math.cos(sa); ty = e.y + Math.sin(sa); spd *= 0.5; }
+        else { tx = e.x; ty = e.y; }
+      }
     } else {
       e.pathT -= dt;
       if (e.pathT <= 0 || !e.path) {
@@ -152,6 +188,15 @@ var SD = window.SD || {};
         G.openDoorAhead(e, tx, ty);
       } else { tx = p.x; ty = p.y; }
     }
+    if (e.arena && !G.inArena(e, p.x, p.y)) { // player left the arena: hold position if he's in sight, else go home
+      if (e.see) { tx = e.x; ty = e.y; }
+      else if (Math.hypot(e.homeX - e.x, e.homeY - e.y) > 0.5) {
+        if (!e.homePath || e.pathT <= 0) { e.homePath = SD.collide.path ? SD.collide.path(e.x, e.y, e.homeX, e.homeY) : null; e.pathT = C.repath; }
+        var hp = e.homePath && e.homePath[0];
+        while (hp && Math.hypot(hp.x - e.x, hp.y - e.y) < 0.3) { e.homePath.shift(); hp = e.homePath[0]; }
+        tx = hp ? hp.x : e.homeX; ty = hp ? hp.y : e.homeY;
+      } else { tx = e.x; ty = e.y; }
+    } else e.homePath = null;
     var ax = tx - e.x, ay = ty - e.y, al = Math.sqrt(ax * ax + ay * ay);
     var minGap = e.radius + p.radius + 0.05;
     if (al > 0.05 && !(e.see && tx === p.x && dist <= minGap + 0.2)) { mx = ax / al * spd * dt; my = ay / al * spd * dt; }
@@ -163,16 +208,26 @@ var SD = window.SD || {};
       if (od < min && od > 1e-4) { var push = (min - od) * C.separation * 0.5; mx += ox / od * push; my += oy / od * push; }
       else if (od <= 1e-4) { mx += (e.id % 2 ? 0.02 : -0.02); }
     }
+    if (e.sideT > 0) { // unsticking: sidestep around whatever the grid path doesn't know about (props, the band)
+      e.sideT -= dt; mx = Math.cos(e.sideA) * spd * dt; my = Math.sin(e.sideA) * spd * dt;
+    }
     if (mx || my) {
-      var ox0 = e.x, oy0 = e.y;
+      var ox0 = e.x, oy0 = e.y, oz0 = e.z;
       G.move(e, mx, my);
       G.pushOutOfSolids(e);
+      if (e.arena && !G.inArena(e, e.x, e.y)) { e.x = ox0; e.y = oy0; e.z = oz0; } // never step out of the arena
       // never overlap the player
       var px = e.x - p.x, py = e.y - p.y, pd = Math.sqrt(px * px + py * py);
       if (pd < minGap && pd > 1e-4 && Math.abs(e.z - p.z) < 0.6) G.move(e, px / pd * (minGap - pd), py / pd * (minGap - pd));
       var moved = Math.hypot(e.x - ox0, e.y - oy0);
       G.setAnim(e, moved > 0.2 * spd * dt ? 'walk' : 'idle');
-      if (moved < 0.1 * spd * dt) { e.stuckT += dt; if (e.stuckT > 0.8) { e.stuckT = 0; e.pathT = 0; e.path = null; } } else e.stuckT = 0;
+      if (moved < 0.1 * spd * dt) {
+        e.stuckT += dt;
+        if (e.stuckT > 0.8) {
+          e.stuckT = 0; e.pathT = 0; e.path = null;
+          e.sideT = 0.5; e.sideA = Math.atan2(my, mx) + (SD.rand() < 0.5 ? 1.9 : -1.9);
+        }
+      } else e.stuckT = 0;
     } else G.setAnim(e, 'idle');
     e.angle = e.see ? toP : (mx || my ? Math.atan2(my, mx) : e.angle);
   };
@@ -213,7 +268,7 @@ var SD = window.SD || {};
         e.shotsLeft = a.shots; e.state = 'burst'; e.stateT = 0;
         return;
       case 'flame':
-        e.shotsLeft = a.waves * (d.boss && e.phase >= 3 ? d.phase3.waves : 1); e.state = 'burst'; e.stateT = 0;
+        e.shotsLeft = e.volleys = a.waves * (d.boss && e.phase >= 3 ? d.phase3.waves : 1); e.state = 'burst'; e.stateT = 0;
         return;
       case 'charge':
         e.state = 'charge'; e.stateT = a.time; e.chargeHit = false;
@@ -247,8 +302,10 @@ var SD = window.SD || {};
     var pitch = Math.atan2(tz - z, dist);
     var dirs = [];
     if (a.kind === 'flame') {
-      var n = a.count + (e.phase >= 3 ? 2 : 0);
-      for (var i = 0; i < n; i++) dirs.push(toP - a.fan + (2 * a.fan) * (n === 1 ? 0.5 : i / (n - 1)));
+      // fan aimed at the player with `spacing` rad gaps; later volleys of a burst are offset by half a gap
+      var p3 = d.boss && e.phase >= 3 ? d.phase3 : null, n = a.count + (p3 ? p3.extraFlames || 0 : 0);
+      var vol = (e.volleys || 1) - e.shotsLeft, off = vol % 2 ? a.spacing / 2 : 0;
+      for (var i = 0; i < n; i++) dirs.push(toP + (i - (n - 1) / 2) * a.spacing + off);
     } else dirs.push(toP + (SD.rand() - 0.5) * 2 * (a.spread || 0));
     dirs.forEach(function (ang) {
       var cp = Math.cos(pitch);

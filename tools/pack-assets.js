@@ -84,7 +84,12 @@ function packAtlas(dir, crop) {
   const uniq = new Map(); const items = [];
   for (const t of list) {
     let png = readPng(t.file);
-    if (crop && crop(t.key)) png = cropFeet(png);
+    if (crop && crop(t.key)) {
+      let low = false; const y = png.height - 1;
+      for (let x = 0; x < png.width && !low; x++) if (png.data[(y * png.width + x) * 4 + 3]) low = true;
+      if (!low) warn(`art/sprites/${t.key}.png: nothing on the bottom row, so it will float above the floor (feet go on the last row)`);
+      png = cropFeet(png);
+    }
     const h = crypto.createHash('sha1').update(String(png.width) + 'x' + png.height).update(png.data).digest('hex');
     if (!uniq.has(h)) { const it = { png, keys: [], w: png.width, h: png.height }; uniq.set(h, it); items.push(it); }
     uniq.get(h).keys.push(t.key);
@@ -105,7 +110,15 @@ function packAtlas(dir, crop) {
     const r = shelf(AW); if (!r || r.h > MAX) continue;
     if (!best || Math.max(r.w, r.h) < Math.max(best.w, best.h) || (Math.max(r.w, r.h) === Math.max(best.w, best.h) && r.w * r.h < best.w * best.h)) best = r;
   }
-  if (!best) { const r = shelf(MAX); throw new Error(`atlas ${path.relative(ROOT, dir)} does not fit in ${MAX}x${MAX} (needs ${MAX}x${r ? r.h : '?'}); make frames smaller or fewer`); }
+  if (!best) {
+    const r = shelf(MAX), area = items.reduce((a, it) => a + (it.w + PAD) * (it.h + PAD), 0), per = {};
+    for (const it of items) { const th = it.keys[0].split('/')[0]; per[th] = (per[th] || 0) + (it.w + PAD) * (it.h + PAD); }
+    const top = Object.entries(per).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k, v]) => `${k} ${(v / 1e6).toFixed(2)}M`).join(', ');
+    throw new Error(`atlas ${path.relative(ROOT, dir)} does not fit in ${MAX}x${MAX}: it needs ${MAX}x${r ? r.h : '?'}, ` +
+      `${r ? r.h - MAX : '?'} px too tall (${(area / 1e6).toFixed(2)}M px of frames for ${(MAX * MAX / 1e6).toFixed(2)}M of space). ` +
+      `Largest sprites: ${top}. Leave out angles 5-7 (the game mirrors 3-1), use fewer frames, or crop empty space around ` +
+      `the drawing (transparent borders cost atlas space only above and beside the figure; the packer trims those).`);
+  }
   order.forEach((it, i) => { it.x = best.pos[i][0]; it.y = best.pos[i][1]; });
   const H = best.h, usedW = best.w;
   const atlas = new PNG({ width: usedW, height: H });
@@ -115,11 +128,21 @@ function packAtlas(dir, crop) {
     for (const k of it.keys) regions[k] = { x: it.x, y: it.y, w: it.w, h: it.h };
   }
   const sorted = {}; Object.keys(regions).sort().forEach(k => sorted[k] = regions[k]);
-  return { image: items.length ? dataUrl(atlas) : '', regions: sorted, _stats: { files: list.length, unique: items.length, w: usedW, h: H } };
+  const area = items.reduce((a, it) => a + (it.w + PAD) * (it.h + PAD), 0);
+  return { image: items.length ? dataUrl(atlas) : '', regions: sorted, _stats: { files: list.length, unique: items.length, w: usedW, h: H, area } };
 }
 
 function checkSpriteKeys(regions) {
-  for (const k of Object.keys(regions)) if (!/^[a-z0-9_]+\/[a-z0-9_]+_[0-7]_\d+$/.test(k)) warn(`sprite file name not in <thing>/<anim>_<angle>_<frame> form: art/sprites/${k}.png`);
+  const counts = {}; // thing/anim -> angle -> frames
+  for (const k of Object.keys(regions)) {
+    const m = /^([a-z0-9_]+\/[a-z0-9_]+)_([0-7])_(\d+)$/.exec(k);
+    if (!m) { warn(`sprite file name not in <thing>/<anim>_<angle>_<frame> form: art/sprites/${k}.png`); continue; }
+    const c = counts[m[1]] = counts[m[1]] || {}; c[m[2]] = Math.max(c[m[2]] || 0, +m[3] + 1);
+  }
+  for (const [k, c] of Object.entries(counts)) {
+    const drawn = Object.keys(c).filter(a => a <= 4).map(a => c[a]);
+    if (new Set(drawn).size > 1) warn(`art/sprites/${k}: angles have different frame counts (${Object.entries(c).map(([a, n]) => 'angle ' + a + ': ' + n).join(', ')}); the game uses the smallest`);
+  }
 }
 
 function packSounds() {
@@ -146,7 +169,7 @@ function main() {
     'var SD = window.SD || {};\nSD.ASSETS = ' + JSON.stringify(assets) + ';\n';
   fs.writeFileSync(OUT, body);
   console.log(`textures: ${textures.names.length}`);
-  console.log(`sprites:  ${st.files} files, ${st.unique} unique, atlas ${st.w}x${st.h}`);
+  console.log(`sprites:  ${st.files} files, ${st.unique} unique, atlas ${st.w}x${st.h} (limit ${MAX}x${MAX}, ${Math.round(st.area / (MAX * MAX) * 100)}% of the space used by frames)`);
   console.log(`hud:      ${ht.files} files, ${ht.unique} unique, atlas ${ht.w}x${ht.h}`);
   console.log(`sounds:   ${Object.keys(sounds).length}`);
   console.log(`wrote ${path.relative(ROOT, OUT)} (${(body.length / 1024 / 1024).toFixed(2)} MB)`);

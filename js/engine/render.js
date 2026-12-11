@@ -22,7 +22,7 @@
   var texIndex = {}, fallbackLayer = 0;
   var sprAtlasW = 1, sprAtlasH = 1;
   var staticBuf, staticCount = 0, dynBuf, glassBuf, sprBuf, vao = {}, postVao;
-  var maskW = 0, maskH = 0, maskData = null;
+  var maskW = 0, maskH = 0, maskData = null, flagTex, flagData = null, flagKey = null, flashId = 0;
   var dynArr = new Float32Array(FLOATS * 6 * 256), sprArr = new Float32Array(FLOATS * 6 * 256), glassArr = new Float32Array(FLOATS * 6 * 64);
   var builtWorld = null, doorKey = '';
   var flashes = [];     // muzzle flashes {x,y,z,color,radius,intensity,t0}
@@ -44,7 +44,7 @@
   var FS = [
     '#version 300 es',
     'precision highp float; precision highp int; precision highp sampler2DArray; precision highp usampler2D;',
-    'uniform sampler2DArray uTex; uniform sampler2D uSpr; uniform usampler2D uMask;',
+    'uniform sampler2DArray uTex; uniform sampler2D uSpr; uniform usampler2D uMask; uniform usampler2D uFlags;',
     'uniform int uMode; uniform int uNumLights; uniform float uAlpha;',
     'uniform vec4 uLPos[' + MAX_LIGHTS + ']; uniform vec4 uLCol[' + MAX_LIGHTS + ']; uniform vec4 uLExt[' + MAX_LIGHTS + '];',
     'uniform vec3 uCam; uniform vec3 uFogCol; uniform float uFogDen; uniform ivec2 uGrid;',
@@ -63,11 +63,20 @@
     '    vec3 N = sprite ? vec3(0.0) : vNrm;',
     '    vec2 lp = sprite ? vNrm.xy : vPos.xy + vNrm.xy*0.02;',
     '    ivec2 cell = clamp(ivec2(floor(lp)), ivec2(0), uGrid-1);',
-    '    uint mask = texelFetch(uMask, cell, 0).r;',
+    // closed door cell: use the open cell on this side of the panel
+    '    uint fl = texelFetch(uFlags, cell, 0).r;',
+    '    if (fl != 0u) {',
+    '      float sp = (fl & 12u) == 4u ? ' + SD.collide.PANEL_T.toFixed(3) + ' : (fl & 12u) == 8u ? ' + (1 - SD.collide.PANEL_T).toFixed(3) + ' : 0.5;',
+    '      if ((fl & 3u) == 1u) cell.y += fract(lp.y) < sp ? -1 : 1; else cell.x += fract(lp.x) < sp ? -1 : 1;',
+    '    }',
+    '    cell = clamp(cell, ivec2(0), uGrid-1);',
+    '    uvec4 m4 = texelFetch(uMask, cell, 0);',
     '    lit = vCol.rgb;',
-    '    for (int i=0;i<' + MAX_LIGHTS + ';i++){',
+    '    if ((m4.x|m4.y|m4.z|m4.w) != 0u) for (int i=0;i<' + MAX_LIGHTS + ';i++){',
     '      if (i>=uNumLights) break;',
-    '      uint mi = mask>>uint(i); if (mi==0u) break; if ((mi&1u)==0u) continue;',
+    '      uint wd = i < 8 ? m4.x : i < 16 ? m4.y : i < 24 ? m4.z : m4.w;',
+    '      uint nib = (wd >> uint((i&7)*4)) & 15u; if (nib==0u) continue;',
+    '      float fac = float(nib) * (1.0/15.0);',
     '      vec3 L = uLPos[i].xyz - vPos; float d = length(L); float r = uLPos[i].w;',
     '      if (d>=r) continue;',
     '      float lam = sprite ? 0.9 : 0.25 + 0.75*max(dot(N, L/max(d,1e-4)), 0.0);',
@@ -80,9 +89,9 @@
     '        vec2 id = floor(g); vec2 f = fract(g)-0.5;',
     '        float on = step(0.35, hash1(id+3.1));',
     '        float spot = on*smoothstep(0.30, 0.18, length(f));',
-    '        lit += uLCol[i].rgb * (discoCol(hash1(id)) * spot * 1.8 + 0.08) * a * lam;',
+    '        lit += uLCol[i].rgb * (discoCol(hash1(id)) * spot * 1.8 + 0.08) * a * lam * fac;',
     '      } else {',
-    '        lit += uLCol[i].rgb * (a*a*(3.0-2.0*a)) * lam;',
+    '        lit += uLCol[i].rgb * (a*a*(3.0-2.0*a)) * lam * fac;',
     '      }',
     '    }',
     '    lit = min(lit, vec3(2.4));',
@@ -269,30 +278,43 @@
     staticCount = W.count();
     if (!vao.stat) vao.stat = makeVao(staticBuf);
     // light mask texture sized to the grid
-    maskW = w.w; maskH = w.h; maskData = new Uint32Array(maskW * maskH);
+    maskW = w.w; maskH = w.h; maskData = new Uint32Array(maskW * maskH * 4);
     gl.bindTexture(gl.TEXTURE_2D, maskTex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32UI, maskW, maskH, 0, gl.RED_INTEGER, gl.UNSIGNED_INT, maskData);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32UI, maskW, maskH, 0, gl.RGBA_INTEGER, gl.UNSIGNED_INT, maskData);
+    flagData = new Uint8Array(maskW * maskH); flagKey = null;
+    gl.bindTexture(gl.TEXTURE_2D, flagTex);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8UI, maskW, maskH, 0, gl.RED_INTEGER, gl.UNSIGNED_BYTE, flagData);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    w.lights.forEach(function (l) { l._reach = null; });
+    E._resetLights();
     builtWorld = w; doorKey = '';
     E.stats.staticVerts = staticCount;
   };
 
+  function sideLight(w, c, dx, dy) {
+    var n = SD.collide.cell(c.cx + dx, c.cy + dy);
+    return baseLight(w, n && !n.solid ? n : c);
+  }
   // Doors, lifts (dynamic) and glass panes, rebuilt every frame (few cells).
   function buildDynamic(w, D, G) {
-    var T = 0.07;
+    var T = SD.collide.PANEL_T;
     for (var i = 0; i < w.movers.length; i++) {
       var m = w.movers[i], c = w.cells[m.cy * w.w + m.cx], col = baseLight(w, c);
       if (m.kind === 'door') {
         var H = c.ch - c.fh, zb = c.fh + m.open * H, off = m.open * H, layer = E.texIndex((c.door && c.door.tex) || c.wall);
         if (m.open >= 0.999) continue;
+        // each face takes the base light of the open cell it faces, like the walls beside it
+        var pb = SD.collide.panelBox(c);
         if (c.axis === 'x') {
-          var y0 = c.cy + 0.5 - T, y1 = c.cy + 0.5 + T;
-          wallQuad(D, c.cx + 1, y0, c.cx, y0, -(c.cx + 1), -c.cx, zb, c.ch, off, layer, 0, -1, col, 1);
-          wallQuad(D, c.cx, y1, c.cx + 1, y1, c.cx, c.cx + 1, zb, c.ch, off, layer, 0, 1, col, 1);
+          var y0 = pb[1], y1 = pb[3];
+          wallQuad(D, c.cx + 1, y0, c.cx, y0, -(c.cx + 1), -c.cx, zb, c.ch, off, layer, 0, -1, sideLight(w, c, 0, -1), 1);
+          wallQuad(D, c.cx, y1, c.cx + 1, y1, c.cx, c.cx + 1, zb, c.ch, off, layer, 0, 1, sideLight(w, c, 0, 1), 1);
           if (m.open > 0) flatQuad(D, c.cx, y0, c.cx + 1, y1, zb, layer, -1, col, 0.6);
         } else {
-          var x0 = c.cx + 0.5 - T, x1 = c.cx + 0.5 + T;
-          wallQuad(D, x0, c.cy, x0, c.cy + 1, c.cy, c.cy + 1, zb, c.ch, off, layer, -1, 0, col, 0.82);
-          wallQuad(D, x1, c.cy + 1, x1, c.cy, -(c.cy + 1), -c.cy, zb, c.ch, off, layer, 1, 0, col, 0.82);
+          var x0 = pb[0], x1 = pb[2];
+          wallQuad(D, x0, c.cy, x0, c.cy + 1, c.cy, c.cy + 1, zb, c.ch, off, layer, -1, 0, sideLight(w, c, -1, 0), 0.82);
+          wallQuad(D, x1, c.cy + 1, x1, c.cy, -(c.cy + 1), -c.cy, zb, c.ch, off, layer, 1, 0, sideLight(w, c, 1, 0), 0.82);
           if (m.open > 0) flatQuad(D, x0, c.cy, x1, c.cy + 1, zb, layer, -1, col, 0.6);
         }
       } else {
@@ -329,39 +351,91 @@
     if (c.door && c.mover && c.mover.open < 0.1) return false;
     return true;
   }
-  // Flood fill from the light through open cells, limited by path length. Returns array of cell indices.
+  function cellPasses(w, cx, cy) { return cx >= 0 && cy >= 0 && cx < w.w && cy < w.h && lightPasses(w.cells[cy * w.w + cx]); }
+  // 2D visibility between two points through the grid (walls and closed doors block; glass does not).
+  function see2D(w, x0, y0, x1, y1) {
+    var cx = Math.floor(x0), cy = Math.floor(y0), tx = Math.floor(x1), ty = Math.floor(y1);
+    var dx = x1 - x0, dy = y1 - y0;
+    var sx = dx > 0 ? 1 : -1, sy = dy > 0 ? 1 : -1;
+    var tdx = dx !== 0 ? Math.abs(1 / dx) : Infinity, tdy = dy !== 0 ? Math.abs(1 / dy) : Infinity;
+    var tmx = dx !== 0 ? (dx > 0 ? cx + 1 - x0 : x0 - cx) * tdx : Infinity;
+    var tmy = dy !== 0 ? (dy > 0 ? cy + 1 - y0 : y0 - cy) * tdy : Infinity;
+    for (var g = 0; g < 256; g++) {
+      if (cx === tx && cy === ty) return true;
+      if (tmx < tmy) { if (tmx > 1) return true; cx += sx; tmx += tdx; } else { if (tmy > 1) return true; cy += sy; tmy += tdy; }
+      if (!cellPasses(w, cx, cy)) return false;
+    }
+    return true;
+  }
+  function smooth(a) { a = a < 0 ? 0 : a > 1 ? 1 : a; return a * a * (3 - 2 * a); }
+  var SAMPLES = [[0.5, 0.5], [0.15, 0.15], [0.85, 0.15], [0.15, 0.85], [0.85, 0.85]];
+  // Which cells a light reaches and how strongly (factor 1..15 = n/15 of the shader's straight-line falloff).
+  // Dijkstra over open cells gives the path length p; a cell's factor is the fraction of 5 sample points the light
+  // can see directly (full strength) plus, for the hidden part, falloff(p)/falloff(straight distance): light that
+  // turns a corner or goes through a doorway fades by path length and stops at the radius.
+  // Returns { cells: Int32Array, f: Uint8Array, doors: [cell idx of door cells touched] }.
   function reach(w, x, y, radius) {
-    var sx = Math.floor(x), sy = Math.floor(y), out = [], seen = new Map(), q = [];
-    var lim = radius + 0.75;
-    function add(cx, cy, d) {
-      if (cx < 0 || cy < 0 || cx >= w.w || cy >= w.h) return;
-      var idx = cy * w.w + cx;
-      if (seen.has(idx) && seen.get(idx) <= d) return;
-      if (!lightPasses(w.cells[idx])) return;
-      if (!seen.has(idx)) out.push(idx);
-      seen.set(idx, d); q.push(idx);
+    var W_ = w.w, sx = Math.floor(x), sy = Math.floor(y), ox = x, oy = y;
+    var dist = new Map(), heap = [], doors = [];
+    function push(i, d) { heap.push([d, i]); var k = heap.length - 1; while (k > 0) { var pp = (k - 1) >> 1; if (heap[pp][0] <= heap[k][0]) break; var tt = heap[pp]; heap[pp] = heap[k]; heap[k] = tt; k = pp; } }
+    function pop() { var top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; var k = 0; for (;;) { var l = 2 * k + 1, r = l + 1, m = k; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r; if (m === k) break; var tt = heap[m]; heap[m] = heap[k]; heap[k] = tt; k = m; } } return top; }
+    function noteDoor(cx, cy) { if (cx >= 0 && cy >= 0 && cx < W_ && cy < w.h) { var c = w.cells[cy * W_ + cx]; if (c.door) doors.push(cy * W_ + cx); } }
+    function seed(cx, cy) {
+      var d = Math.hypot(cx + 0.5 - ox, cy + 0.5 - oy), i = cy * W_ + cx;
+      if (!dist.has(i) || dist.get(i) > d) { dist.set(i, d); push(i, d); }
     }
-    var sc = SD.collide.cell(sx, sy);
-    if (lightPasses(sc)) add(sx, sy, 0);
-    else for (var d0 = 0; d0 < 4; d0++) { // light mounted in a wall: light the cells in front of it
-      var nx = sx + DX[d0], ny = sy + DY[d0];
-      var ddx = Math.max(Math.abs(nx + 0.5 - x) - 0.5, 0), ddy = Math.max(Math.abs(ny + 0.5 - y) - 0.5, 0);
-      if (ddx + ddy < 0.25) add(nx, ny, 0);
-    }
-    for (var qi = 0; qi < q.length; qi++) {
-      var i = q[qi], cx = i % w.w, cy = (i / w.w) | 0, dist = seen.get(i);
-      for (var d = 0; d < 4; d++) {
-        var tx = cx + DX[d], ty = cy + DY[d];
-        // distance from the light to the nearest point of the next cell, but never less than path so far + 1
-        var ex = Math.max(Math.abs(tx + 0.5 - x) - 0.5, 0), ey = Math.max(Math.abs(ty + 0.5 - y) - 0.5, 0);
-        var nd = Math.max(Math.sqrt(ex * ex + ey * ey), dist + 0.5 * (dist > 0 ? 1 : 0));
-        if (nd > lim) continue;
-        add(tx, ty, nd);
+    if (cellPasses(w, sx, sy)) seed(sx, sy);
+    else { // mounted in a wall: light the open cells it touches, seen from just inside them
+      for (var d0 = 0; d0 < 4; d0++) {
+        var nx = sx + DX[d0], ny = sy + DY[d0];
+        var ddx = Math.max(Math.abs(nx + 0.5 - x) - 0.5, 0), ddy = Math.max(Math.abs(ny + 0.5 - y) - 0.5, 0);
+        if (ddx + ddy < 0.25 && cellPasses(w, nx, ny)) {
+          if (!dist.size) { ox = Math.min(Math.max(x, nx + 0.02), nx + 0.98); oy = Math.min(Math.max(y, ny + 0.02), ny + 0.98); }
+          seed(nx, ny);
+        }
       }
     }
-    return out;
+    var lim = radius + 0.75, done = new Set(), order = [];
+    while (heap.length) {
+      var top = pop(), i = top[1], g = top[0];
+      if (done.has(i) || g > dist.get(i)) continue;
+      done.add(i); order.push(i);
+      var cx = i % W_, cy = (i / W_) | 0;
+      for (var d = 0; d < 8; d++) {
+        var ddx2 = d < 4 ? DX[d] : (d & 1 ? 1 : -1), ddy2 = d < 4 ? DY[d] : (d < 6 ? -1 : 1);
+        var tx = cx + ddx2, ty = cy + ddy2;
+        if (!cellPasses(w, tx, ty)) { if (d < 4) noteDoor(tx, ty); continue; }
+        if (d >= 4 && (!cellPasses(w, tx, cy) || !cellPasses(w, cx, ty))) continue;
+        var ng = g + (d < 4 ? 1 : 1.41421);
+        // path length never below the straight distance
+        ng = Math.max(ng, Math.hypot(tx + 0.5 - ox, ty + 0.5 - oy));
+        if (ng > lim) continue;
+        var ti = ty * W_ + tx;
+        if (!dist.has(ti) || dist.get(ti) > ng) { dist.set(ti, ng); push(ti, ng); }
+      }
+    }
+    var cells = [], fs = [];
+    for (var k = 0; k < order.length; k++) {
+      var idx = order[k], ccx = idx % W_, ccy = (idx / W_) | 0, c = w.cells[idx];
+      if (c.door) doors.push(idx);
+      var vis = 0;
+      for (var s = 0; s < SAMPLES.length; s++) if (see2D(w, ox, oy, ccx + SAMPLES[s][0], ccy + SAMPLES[s][1])) vis++;
+      vis /= SAMPLES.length;
+      var f = vis;
+      if (vis < 1) {
+        var e = Math.hypot(ccx + 0.5 - ox, ccy + 0.5 - oy), p = dist.get(idx);
+        var fe = smooth(1 - e / radius), fp = smooth(1 - p / radius);
+        var ratio = fe > 1e-4 ? Math.min(1, fp / fe) : 0;
+        f = vis + (1 - vis) * ratio;
+      }
+      var q = Math.round(f * 15);
+      if (q <= 0) continue;
+      cells.push(idx); fs.push(q);
+    }
+    return { cells: Int32Array.from(cells), f: Uint8Array.from(fs), doors: doors };
   }
   E._reach = reach;
+  E._reachCells = function (w, x, y, r) { return Array.from(reach(w, x, y, r).cells); };
 
   function hash(n) { var s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); }
   function modeFactor(l, t, beat) {
@@ -380,17 +454,33 @@
     }
   }
 
-  function gatherLights(w, t, camX, camY, camZ) {
+  // Door state per door cell; when one changes, only static lights whose reach touched that door are recomputed.
+  var doorState = {};
+  function refreshDoorReach(w) {
+    for (var i = 0; i < w.movers.length; i++) {
+      var m = w.movers[i]; if (m.kind !== 'door') continue;
+      var idx = m.cy * w.w + m.cx, st = m.open < 0.1 ? 0 : 1;
+      if (doorState[idx] === st) continue;
+      var first = doorState[idx] === undefined;
+      doorState[idx] = st;
+      if (first) continue;
+      for (var j = 0; j < w.lights.length; j++) {
+        var l = w.lights[j];
+        if (l._reach && l._reach.doors.indexOf(idx) >= 0) l._reach = null;
+      }
+    }
+  }
+
+  // Light selection: rank by estimated contribution (brightness * radius / distance, lights behind the camera count
+  // less), keep last frame's picks a bit longer (hysteresis), and fade lights in/out over FADE_S instead of popping.
+  var FADE_S = 0.2, fades = {}, lastSel = {}, lastFadeT = null, lastCam = null;
+  function gatherLights(w, t, cam) {
     var beat = SD.beatInfo(t), list = [];
-    // door state key: static reach depends on which doors let light through
-    var key = '';
-    for (var i = 0; i < w.movers.length; i++) if (w.movers[i].kind === 'door') key += w.movers[i].open < 0.1 ? '0' : '1';
-    if (key !== doorKey) { doorKey = key; w.lights.forEach(function (l) { l._reach = null; }); }
+    refreshDoorReach(w);
     for (var j = 0; j < w.lights.length; j++) {
       var l = w.lights[j], f = modeFactor(l, t, beat);
-      if (f <= 0) continue;
-      var s = f * l.intensity;
-      list.push({ src: l, x: l.x, y: l.y, z: l.z, r: l.radius, cr: l.color[0] * s, cg: l.color[1] * s, cb: l.color[2] * s,
+      list.push({ key: 's' + j, src: l, x: l.x, y: l.y, z: l.z, r: l.radius, base: l.intensity * Math.max(l.color[0], l.color[1], l.color[2]),
+        cr: l.color[0] * f * l.intensity, cg: l.color[1] * f * l.intensity, cb: l.color[2] * f * l.intensity,
         disco: l.mode === 'disco' ? 1 : 0, rot: t * 0.9 + l.index });
     }
     var es = w.entities, a = E._alpha;
@@ -398,22 +488,66 @@
       var e = es[k], L = e.light;
       if (!L || e.hidden) continue;
       var p = lerpPos(e, a), it = L.intensity == null ? 1 : L.intensity, c = L.color || [1, 1, 1];
-      list.push({ x: p[0], y: p[1], z: p[2] + (e.height || 0.3) * 0.5, r: L.radius || 3, cr: c[0] * it, cg: c[1] * it, cb: c[2] * it, disco: 0, rot: 0 });
+      list.push({ key: 'e' + (e.id != null ? e.id : k), x: p[0], y: p[1], z: p[2] + (e.height || 0.3) * 0.5, r: L.radius || 3,
+        base: it * Math.max(c[0], c[1], c[2]), cr: c[0] * it, cg: c[1] * it, cb: c[2] * it, disco: 0, rot: 0 });
     }
     for (var m = flashes.length - 1; m >= 0; m--) {
       var fl = flashes[m], age = t - fl.t0;
       if (age > 0.12 || age < -0.01) { flashes.splice(m, 1); continue; }
       var fk = fl.intensity * (1 - age / 0.12);
-      list.push({ x: fl.x, y: fl.y, z: fl.z, r: fl.radius, cr: fl.color[0] * fk, cg: fl.color[1] * fk, cb: fl.color[2] * fk, disco: 0, rot: 0 });
+      list.push({ key: 'f' + fl.id, x: fl.x, y: fl.y, z: fl.z, r: fl.radius, base: fl.intensity * 1.5, cr: fl.color[0] * fk, cg: fl.color[1] * fk, cb: fl.color[2] * fk, disco: 0, rot: 0, noFade: true });
     }
+    var fx = Math.cos(cam.a), fy = Math.sin(cam.a);
     for (var n = 0; n < list.length; n++) {
-      var o = list[n], dx = o.x - camX, dy = o.y - camY, dz = o.z - camZ;
-      o.score = Math.sqrt(dx * dx + dy * dy + dz * dz) - o.r * 0.5;
+      var o = list[n], dx = o.x - cam.x, dy = o.y - cam.y, dz = o.z - cam.z, d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      var imp = o.base * o.r / Math.max(d, o.r * 0.5, 0.5);
+      if (dx * fx + dy * fy < -o.r) imp *= 0.3;        // wholly behind the camera
+      if (lastSel[o.key]) imp *= 1.35;                 // hysteresis
+      o.score = imp;
     }
-    list.sort(function (p, q) { return p.score - q.score; });
-    if (list.length > MAX_LIGHTS) list.length = MAX_LIGHTS;
-    return list;
+    list.sort(function (p, q) { return q.score - p.score || (p.key < q.key ? -1 : 1); });
+    var dt = lastFadeT == null ? 0 : Math.max(0, Math.min(0.1, t - lastFadeT));
+    lastFadeT = t;
+    // a camera cut (teleport, respawn) starts fresh: the new view's lights come on at full strength
+    if (!lastCam || Math.abs(cam.x - lastCam.x) + Math.abs(cam.y - lastCam.y) > 1.5) fades = {};
+    lastCam = { x: cam.x, y: cam.y };
+    var step = dt / FADE_S, out = [], seen = {}, want = {}, fresh = [];
+    for (var i = 0; i < list.length; i++) { seen[list[i].key] = true; if (i < MAX_LIGHTS) want[list[i].key] = true; }
+    // lights already on screen keep their slot: fade up if still wanted, fade down (then free the slot) if not
+    for (var i2 = 0; i2 < list.length; i2++) {
+      var L2 = list[i2], fd = fades[L2.key];
+      if (fd > 0 && !L2.noFade) {
+        fd = want[L2.key] ? Math.min(1, fd + step) : Math.max(0, fd - step);
+        fades[L2.key] = fd;
+        if (fd > 0) out.push(L2);
+      } else if (want[L2.key]) fresh.push(L2);
+      else if (!L2.noFade) fades[L2.key] = 0;
+    }
+    // newly wanted lights take free slots (never-seen ones at full strength, returning ones fade in);
+    // muzzle flashes may evict the dimmest fading-out light
+    for (var j2 = 0; j2 < fresh.length; j2++) {
+      var L3 = fresh[j2], fv = fades[L3.key] === undefined || L3.noFade ? 1 : Math.min(1, step);
+      if (out.length >= MAX_LIGHTS) {
+        if (!L3.noFade) { fades[L3.key] = 0; continue; }
+        var ev = -1, evf = 2;
+        for (var q2 = 0; q2 < out.length; q2++) if (!want[out[q2].key] && fades[out[q2].key] < evf) { evf = fades[out[q2].key]; ev = q2; }
+        if (ev < 0) continue;
+        fades[out[ev].key] = 0; out.splice(ev, 1);
+      }
+      fades[L3.key] = fv; out.push(L3);
+    }
+    for (var key in fades) if (!seen[key]) delete fades[key];
+    lastSel = {};
+    for (var oi = 0; oi < out.length; oi++) {
+      var L4 = out[oi], fv = fades[L4.key];
+      lastSel[L4.key] = true;
+      L4.cr *= fv; L4.cg *= fv; L4.cb *= fv; L4.fade = fv;
+    }
+    E.stats.selected = out.map(function (o) { return o.key; });
+    E.stats.fades = out.map(function (o) { return o.fade; });
+    return out;
   }
+  E._resetLights = function () { fades = {}; lastSel = {}; lastFadeT = null; lastCam = null; doorState = {}; };
 
   // ------------------------------------------------------------------ sprites
   function lerpPos(e, a) {
@@ -580,21 +714,42 @@
     var level = w.level, fogC = (level.fog && level.fog.color) || [0.05, 0.03, 0.08], fogD = level.fog && level.fog.density != null ? level.fog.density : 0.04;
 
     // lights + mask
-    var lights = gatherLights(w, cam.t, cam.x, cam.y, cam.z);
+    var lights = gatherLights(w, cam.t, cam);
     maskData.fill(0);
     for (var i = 0; i < lights.length; i++) {
-      var L = lights[i], cells;
-      if (L.src) { if (!L.src._reach) L.src._reach = reach(w, L.x, L.y, L.r); cells = L.src._reach; }
-      else cells = reach(w, L.x, L.y, L.r);
-      var bit = (1 << i) >>> 0;
-      for (var k = 0; k < cells.length; k++) maskData[cells[k]] |= bit;
+      var L = lights[i], R;
+      if (L.src) { if (!L.src._reach) L.src._reach = reach(w, L.x, L.y, L.r); R = L.src._reach; }
+      else R = reach(w, L.x, L.y, L.r);
+      var word = i >> 3, shift = (i & 7) * 4, cells = R.cells, fs = R.f;
+      for (var k = 0; k < cells.length; k++) { var mi = cells[k] * 4 + word; maskData[mi] = (maskData[mi] | (fs[k] << shift)) >>> 0; }
       lp[i * 4] = L.x; lp[i * 4 + 1] = L.y; lp[i * 4 + 2] = L.z; lp[i * 4 + 3] = L.r;
       lc[i * 4] = L.cr; lc[i * 4 + 1] = L.cg; lc[i * 4 + 2] = L.cb; lc[i * 4 + 3] = 0;
       lx[i * 4] = L.disco; lx[i * 4 + 1] = L.rot; lx[i * 4 + 2] = 0; lx[i * 4 + 3] = 0;
     }
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, flagTex);
     gl.activeTexture(gl.TEXTURE2);
     gl.bindTexture(gl.TEXTURE_2D, maskTex);
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, maskW, maskH, gl.RED_INTEGER, gl.UNSIGNED_INT, maskData);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, maskW, maskH, gl.RGBA_INTEGER, gl.UNSIGNED_INT, maskData);
+    // closed doors: their cell's surfaces take the light of the open cell on the same side of the panel
+    var fk = '';
+    for (var di = 0; di < w.movers.length; di++) { var dm = w.movers[di]; if (dm.kind === 'door') fk += dm.open < 0.1 ? '1' : '0'; }
+    if (fk !== flagKey) {
+      flagKey = fk; flagData.fill(0);
+      for (var dj = 0; dj < w.movers.length; dj++) {
+        var mv = w.movers[dj];
+        if (mv.kind === 'door' && mv.open < 0.1) {
+          var dcell = w.cells[mv.cy * w.w + mv.cx], fs = dcell.flush;
+          // bits 0-1: panel axis; bits 2-3: where the panel splits the cell (centre, near the low or the high edge)
+          flagData[mv.cy * w.w + mv.cx] = (dcell.axis === 'x' ? 1 : 2) | (fs === 'n' || fs === 'w' ? 4 : fs === 's' || fs === 'e' ? 8 : 0);
+        }
+      }
+      gl.activeTexture(gl.TEXTURE3);
+      gl.bindTexture(gl.TEXTURE_2D, flagTex);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, maskW, maskH, gl.RED_INTEGER, gl.UNSIGNED_BYTE, flagData);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    }
 
     // dynamic geometry + sprites
     var D = new Writer(dynArr), G = new Writer(glassArr), S = new Writer(sprArr);
@@ -657,11 +812,14 @@
     gl.bufferData(gl.ARRAY_BUFFER, W.a.subarray(0, W.n), gl.STREAM_DRAW);
   }
 
+  // Called by the ui after settings change (contract C8 'settings'): resolution scale / FOV take effect.
+  E.applySettings = function () { if (E.ready) ensureFbo(); };
+
   // ------------------------------------------------------------------ events
   var SHOT_COLORS = { electric: [1.0, 0.55, 0.3], banjo: [1.0, 0.9, 0.45], bass: [0.6, 0.35, 1.0] };
   SD.on('shot', function (d) {
     if (!d || !SD.world || d.x == null) return;
-    flashes.push({ x: d.x, y: d.y, z: d.z == null ? 1 : d.z, color: SHOT_COLORS[d.instrument] || [1, 0.8, 0.5],
+    flashes.push({ id: ++flashId, x: d.x, y: d.y, z: d.z == null ? 1 : d.z, color: SHOT_COLORS[d.instrument] || [1, 0.8, 0.5],
       radius: 4, intensity: 1.6 * (d.intensity || 1), t0: SD.world.time });
     if (flashes.length > 8) flashes.shift();
   });
@@ -699,10 +857,10 @@
       if (!gl) throw new Error('WebGL2 is not available');
       E.gl = gl;
       prog = compile(VS, FS);
-      ['uVP', 'uTex', 'uSpr', 'uMask', 'uMode', 'uNumLights', 'uAlpha', 'uLPos', 'uLCol', 'uLExt', 'uCam', 'uFogCol', 'uFogDen', 'uGrid']
+      ['uVP', 'uTex', 'uSpr', 'uMask', 'uMode', 'uNumLights', 'uAlpha', 'uLPos', 'uLCol', 'uLExt', 'uCam', 'uFogCol', 'uFogDen', 'uGrid', 'uFlags']
         .forEach(function (n) { U[n] = gl.getUniformLocation(prog, n); });
       gl.useProgram(prog);
-      gl.uniform1i(U.uTex, 0); gl.uniform1i(U.uSpr, 1); gl.uniform1i(U.uMask, 2);
+      gl.uniform1i(U.uTex, 0); gl.uniform1i(U.uSpr, 1); gl.uniform1i(U.uMask, 2); gl.uniform1i(U.uFlags, 3);
       post = compile(PVS, PFS);
       PU.uImg = gl.getUniformLocation(post, 'uImg'); PU.uFlash = gl.getUniformLocation(post, 'uFlash');
       postVao = gl.createVertexArray();
@@ -710,7 +868,11 @@
       vao.dyn = makeVao(dynBuf); vao.spr = makeVao(sprBuf); vao.glass = makeVao(glassBuf);
       maskTex = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, maskTex);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32UI, 1, 1, 0, gl.RED_INTEGER, gl.UNSIGNED_INT, new Uint32Array(1));
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32UI, 1, 1, 0, gl.RGBA_INTEGER, gl.UNSIGNED_INT, new Uint32Array(4));
+      setNearest(gl.TEXTURE_2D, gl.CLAMP_TO_EDGE);
+      flagTex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, flagTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8UI, 1, 1, 0, gl.RED_INTEGER, gl.UNSIGNED_BYTE, new Uint8Array(4));
       setNearest(gl.TEXTURE_2D, gl.CLAMP_TO_EDGE);
 
       await E.loadAtlases(SD.ASSETS);

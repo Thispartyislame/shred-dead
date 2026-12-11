@@ -10,6 +10,15 @@ Rules for all sprites: transparent background, pixels fully opaque or fully tran
 the frame. Frame size is up to you (the packer reads it), but keep every frame of one sprite the same size.
 Placeholders use one limited palette (20 five-shade ramps in `tools/art/pix.js`, outline colour `#140c1c`).
 
+## Atlas budget (read this before drawing lots of frames)
+All sprites are packed into ONE image that must stay within 2048x2048 (weak laptop GPUs), and the packer stops with
+an error if it does not fit. `node tools/pack-assets.js` prints how full it is (now about 65%). The packer trims
+empty space above and beside each figure, and identical frames are stored once, so what counts is the drawn area.
+- Draw angles 0-4 only. Adding 5-7 for every character adds about 60% more frames and will NOT fit.
+  (Multi-page atlases are planned for a later build.)
+- The boss (128x144 frames) uses a third of the space; enemies about a seventh each.
+- Leave the feet on the bottom row and keep the figure centred; keep extra space out of the frame.
+
 ## Textures: `textures/<name>.png`, 64x64, tileable
 `brick_black poster_wall neon_beer neon_guitar curtain_red amp_grille stage_boards stage_skirt checker_floor carpet_sticky
 bar_wood bar_top bar_mirror tile_bathroom floor_bathroom stall_metal alley_brick cinder_block asphalt concrete dock_door
@@ -36,13 +45,14 @@ into a cloud of picks leaving a wig and his V, the grunge zombie deflates into a
 ghoul melts into a puddle with his fedora floating on it, the windmill brute keels over seeing stars, the boss burns
 down to a smoking ash pile with his guitar still on fire.
 
-One-angle sprites use angle 0 and the anim `idle` (64 px per unit unless noted):
-- Pickups: `nachos` 32x24, `energy_drink` 16x28, `picks` 24x20, `leather_jacket` 36x32, `key_pass` 20x30 (2 frames),
+One-angle sprites use angle 0 and the anim `idle`:
+- Pickups (64 px per unit): `nachos` 32x24, `energy_drink` 16x28, `picks` 24x20, `leather_jacket` 36x32, `key_pass` 20x30 (2 frames),
   `power_encore` 32x32 (4), `weapon_twang_gun` 52x24, `weapon_low_end` 64x26.
-- Props: `amp_stack` 48x96, `drum_kit` 96x64 (80 px/unit), `mic_stand` 20x72, `bar_stool` 24x44, `table` 48x44,
-  `disco_ball` 32x40 (4), `toilet` 28x36, `neon_sign` 48x28 (2, flicker), `speaker` 32x48, `van` 160x96 (48 px/unit),
-  `crate` 32x32, `trash_can` 28x36.
-- Projectiles (loop): `bolt_chord` 24x24 (3), `note_pellet` 12x14 (2), `bass_wave` 48x32 (3), `enemy_arpeggio` 14x14 (2),
+- Props are 80 px per unit like the characters (the player is 0.875 units = 70 px tall): `amp_stack` 44x88,
+  `drum_kit` 96x64, `mic_stand` 20x68, `bar_stool` 24x36, `table` 46x36, `disco_ball` 32x40 (4), `toilet` 26x32,
+  `neon_sign` 48x28 (2, flicker), `speaker` 32x48, `crate` 32x32, `trash_can` 28x36, `coat_rack` 40x80,
+  `mixing_desk` 64x40, and `van` 160x96 at 48 px per unit.
+- Projectiles (loop, 64 px per unit, drawn centred on their position, not standing on the floor): `bolt_chord` 24x24 (3), `note_pellet` 12x14 (2), `bass_wave` 48x32 (3), `enemy_arpeggio` 14x14 (2),
   `enemy_bent_note` 16x18 (2), `enemy_flame` 24x32 (3). Effects (play once): `fx_puff` 24x24, `fx_spark` 16x16 (3),
   `fx_picks`, `fx_glitter`, `fx_hairspray` 32x32 (4 each).
 

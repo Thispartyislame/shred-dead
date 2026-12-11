@@ -72,7 +72,37 @@ module.exports = async function () {
     const off = pitch.filter(p => !(Math.abs(p.got / p.want - 1) < 0.03));
     check(off.length === 0, 'out of tune: ' + JSON.stringify(off));
 
-    // 5. Every cue renders finite audio.
+    // 5. Balance: with the boss band playing, every instrument's shots (at its real fire rate and intensity from
+    // SD.WEAPONS) add about as much level as the band itself, within a few dB of each other; and rapid banjo
+    // notes still have clear attacks (onset contrast) thanks to the band ducking under shots.
+    const bal = await page.evaluate(async () => {
+      const A = SD.audio, sr = 44100, out = {};
+      await A.renderOffline({ seconds: 3.5, intensity: 'boss' }); const B = A.lastRender.getChannelData(0).slice();
+      const W = Object.values(SD.WEAPONS || {});
+      for (const inst of ['electric', 'banjo', 'bass']) {
+        const w = W.find(x => x.instrument === inst) || {};
+        const cd = Math.max(0.06, w.cooldown || 0.3), inten = (w.power && w.power.intensity) != null ? w.power.intensity : 0.5;
+        const shots = []; for (let tt = 0.5; tt < 3; tt += cd) shots.push({ t: tt, instrument: inst, intensity: inten });
+        const dk = A.synth.duck; A.synth.duck = () => {};          // measure the shots themselves, not the duck
+        try { await A.renderOffline({ seconds: 3.5, intensity: 'boss', shots }); } finally { A.synth.duck = dk; }
+        const D = A.lastRender.getChannelData(0), n = Math.floor(sr * 0.06);
+        const r = shots.map(s => { const i0 = Math.floor(s.t * sr); let a = 0, b = 0; for (let i = i0; i < i0 + n; i++) { const d = D[i] - B[i]; a += d * d; b += B[i] * B[i]; } return 10 * Math.log10(a / b); }).sort((x, y) => x - y);
+        out[inst] = +r[r.length >> 1].toFixed(1);
+      }
+      const shots = []; for (let tt = 0.1; tt < 3; tt += 1 / 11) shots.push({ t: tt, instrument: 'banjo', intensity: 0.3 });
+      await A.renderOffline({ seconds: 3.4, intensity: 'boss', shots });
+      const d = A.lastRender.getChannelData(0), hop = Math.floor(sr * 0.01), env = [];
+      for (let i = 0; i + hop < d.length; i += hop) { let s = 0; for (let j = 0; j < hop; j++) s += d[i + j] * d[i + j]; env.push(Math.sqrt(s / hop)); }
+      const cs = shots.slice(5, -2).map(s => { const k = Math.round(s.t * 100); return Math.max(...env.slice(k, k + 3)) / Math.max(1e-6, Math.min(...env.slice(k + 5, k + 8))); }).sort((a, b) => a - b);
+      out.banjoOnsetContrast = +cs[cs.length >> 1].toFixed(2);
+      return out;
+    });
+    const lv = [bal.electric, bal.banjo, bal.bass]; console.log('  audio balance (dB shot/band, onset contrast):', JSON.stringify(bal));
+    check(Math.min(...lv) > -1.5, 'an instrument is buried under the boss band (dB shot/band): ' + JSON.stringify(bal));
+    check(Math.max(...lv) - Math.min(...lv) < 4, 'instrument levels differ too much: ' + JSON.stringify(bal));
+    check(bal.banjoOnsetContrast > 1.4, 'rapid banjo attacks vanish into the band: ' + JSON.stringify(bal));
+
+    // 6. Every cue renders finite audio.
     const cueRes = await page.evaluate(() => {
       const names = Object.keys(SD.audio.sfx.CUES);
       return SD.audio.renderOffline({ seconds: names.length * 0.25 + 3, band: false, cues: names.map((n, i) => ({ t: i * 0.25, name: n })) })

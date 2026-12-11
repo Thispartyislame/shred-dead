@@ -18,6 +18,7 @@ SD.ui = SD.ui || {};
     return p.then(function () {
       try { if (SD.input && SD.input.attach) SD.input.attach(view); } catch (e) { fail('input attach failed', e); }
       try { if (SD.audio && SD.audio.init) SD.audio.init(); } catch (e) { console.warn('[boot] audio unavailable', e); }
+      try { U.layout.init(); } catch (e) { fail('layout init failed', e); }
       try { U.hud.init(hudCanvas); } catch (e) { fail('hud init failed', e); }
       try { U.menu.init(uiRoot); } catch (e) { fail('menu init failed', e); }
       try { if (SD.onFrame) SD.onFrame(function (a, dt) { try { U.hud.draw(a, dt); } catch (e) { if (!U._hudErr) { U._hudErr = true; console.error(e); } } }); } catch (e) { fail('onFrame missing', e); }

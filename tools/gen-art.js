@@ -9,10 +9,11 @@ const prefixes = [];
 if (want('textures')) { require('./art/textures').generate(); prefixes.push('textures/'); }
 if (want('chars')) {
   const { CHARS, frame } = require('./art/characters');
+  const { ground } = require('./art/items'); // feet on the bottom row
   for (const name of Object.keys(CHARS)) {
     const C = CHARS[name];
     for (const anim of Object.keys(C.anims)) for (let a = 0; a <= 4; a++) for (let f = 0; f < C.anims[anim].frames; f++)
-      pix.save(`sprites/${name}/${anim}_${a}_${f}.png`, frame(name, anim, a, f));
+      pix.save(`sprites/${name}/${anim}_${a}_${f}.png`, ground(frame(name, anim, a, f)));
     prefixes.push(`sprites/${name}/`);
   }
 }

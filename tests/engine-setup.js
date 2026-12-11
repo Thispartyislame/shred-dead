@@ -16,7 +16,7 @@ const ROOT = path.resolve(__dirname, '..');
 const SHOTS = '/tmp/shred-engine';
 
 // Legend: # wall, . floor, r riser (fh .25), S stage (fh .5), H high block (fh 1), D door, K locked door,
-// G glass, T lift (0..1), c low ceiling (0.8), n neon wall.
+// G glass, T lift (0..1), c low ceiling (0.8), n neon wall, F secret door flush with the wall seen from the north.
 const TEST_LEVEL = {
   id: 'enginetest', name: 'Engine Test', song: { bpm: 120, key: 'E', mode: 'minor', chords: ['Em'] },
   fog: { color: [0.06, 0.03, 0.09], density: 0.05 }, ambient: [0.16, 0.14, 0.2],
@@ -28,6 +28,7 @@ const TEST_LEVEL = {
     'H': { fh: 1.0, floor: 'boards', ceil: 'ceiling', side: 'boards_side' },
     'D': { door: {}, floor: 'checker', ceil: 'ceiling', wall: 'metal_door' },
     'K': { door: { key: 'pass' }, floor: 'checker', ceil: 'ceiling', wall: 'metal_door' },
+    'F': { door: { flush: 'n', key: 'pass' }, floor: 'checker', ceil: 'ceiling', wall: 'brick' }, // secret door flush with the north wall
     'G': { glass: true, floor: 'checker', ceil: 'ceiling', wall: 'glass' },
     'T': { lift: { low: 0, high: 1, speed: 1 }, floor: 'boards', ceil: 'ceiling', side: 'boards_side' },
     'c': { ch: 0.8, floor: 'checker', ceil: 'ceiling', wall: 'brick' }
@@ -40,7 +41,7 @@ const TEST_LEVEL = {
     '#.rSSSSr..D...HH...#',
     '#.rrrrrr..#........#',
     '#.........#........#',
-    '##D###G#####K#######',
+    '##D###G#####K###F###',
     '#..........#.......#',
     '#...T......#..c....#',
     '#..........#.......#',
@@ -189,7 +190,7 @@ module.exports = async function () {
     }));
     check(info.ready, 'engine not ready');
     check(info.w === 20 && info.h === 12, 'grid size wrong: ' + info.w + 'x' + info.h);
-    check(info.movers.length === 4, 'expected 3 doors + 1 lift, got ' + info.movers.join(','));
+    check(info.movers.length === 5, 'expected 4 doors + 1 lift, got ' + info.movers.join(','));
     check(info.verts > 1000, 'static geometry too small: ' + info.verts);
     check(info.canvas[0] === 640 && info.canvas[1] === 360, 'canvas not 640x360: ' + info.canvas);
     await saveShot(t.page, 'setup');

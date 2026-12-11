@@ -13,7 +13,7 @@ const STEP = 0.375, HOP = 0.9, PLAYER_H = 0.875, RADIUS = 0.25;
 const ENEMIES = ['shredder', 'grunge', 'blues', 'windmill', 'lefty'];
 const KNOWN_THINGS = new Set(['player_start', 'marker', 'drummer', 'bassist', ...ENEMIES,
   'nachos', 'energy_drink', 'picks', 'leather_jacket', 'key_pass', 'power_encore', 'weapon_twang_gun', 'weapon_low_end',
-  'amp_stack', 'drum_kit', 'mic_stand', 'bar_stool', 'table', 'disco_ball', 'toilet', 'neon_sign', 'speaker', 'van', 'crate', 'trash_can']);
+  'amp_stack', 'drum_kit', 'mic_stand', 'bar_stool', 'table', 'disco_ball', 'toilet', 'neon_sign', 'speaker', 'van', 'crate', 'trash_can', 'coat_rack', 'mixing_desk']);
 const KEY_OF = { key_pass: 'pass' };
 
 // load js/gen/assets.js, js/world/sprites.js and the levels into a sandbox (no browser needed)
@@ -46,6 +46,28 @@ function check(L, textureNames) {
       if (c[k] && !have.has(c[k])) E(`legend '${ch}' ${k} texture '${c[k]}' is not in art/textures`);
   }
   const walkable = c => c && !c.solid;
+  // every visible face must resolve to a texture, using the engine's rules (js/engine/render.js buildLevel/buildDynamic):
+  // wall next to solid: b.wall||a.wall; floor step up: b.side||b.wall||a.side||a.wall; ceiling drop: b.wall||a.wall;
+  // lift sides: the step rule or a.side||a.wall||b.wall; doors: door.tex||wall; glass: wall
+  {
+    const bad = {};
+    const miss = (kind, x, y, k) => { (bad[kind + ' ' + k] = bad[kind + ' ' + k] || []).push(`(${x},${y})`); };
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const a = cell(x, y); if (!a || a.solid) continue; const ca = L.rows[y][x];
+      if (a.door && !(a.door.tex || a.wall)) miss('door', x, y, `'${ca}'`);
+      if (a.glass && !a.wall) miss('glass', x, y, `'${ca}'`);
+      const afh = a.fh || 0, ach = a.ch != null ? a.ch : 2;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const b = cell(x + dx, y + dy), cb = b ? L.rows[y + dy][x + dx] : '?', k = `'${ca}'->'${cb}'`;
+        if (!b || b.solid) { if (!((b && b.wall) || a.wall)) miss('wall', x, y, k); continue; }
+        const bfh = b.fh || 0, bch = b.ch != null ? b.ch : 2;
+        if (!a.lift && !b.lift && bfh > afh && !(b.side || b.wall || a.side || a.wall)) miss('step', x, y, k);
+        if (bch < ach && !(b.wall || a.wall)) miss('ceiling drop', x, y, k);
+        if (a.lift && !(b.side || b.wall || a.side || a.wall)) miss('lift side', x, y, k);
+      }
+    }
+    for (const [k, v] of Object.entries(bad)) E(`${v.length} ${k} faces have no texture (give the legend entry a wall/side): ${v.slice(0, 6).join(' ')}`);
+  }
   const levels = c => (c.lift ? [c.lift.low != null ? c.lift.low : (c.fh || 0), c.lift.high] : [c.fh || 0]);
   const headroom = (c, z) => (c.ch != null ? c.ch : 2) - z >= PLAYER_H - 1e-6;
   for (const [ch, c] of Object.entries(L.legend)) {

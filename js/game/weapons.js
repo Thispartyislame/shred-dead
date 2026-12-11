@@ -9,7 +9,7 @@ var SD = window.SD || {};
   };
   G.switchWeapon = function (p, id) {
     if (!SD.WEAPONS[id] || !p.weapons[id] || p.weapon === id) return false;
-    p.lastWeapon = p.weapon; p.weapon = id;
+    p.lastWeapon = p.weapon; p.weapon = id; p.bloom = 0;
     p.switchT = SD.PLAYER_CFG.switchTime;
     G.emit('weapon_switch', { weapon: id });
     return true;
@@ -20,6 +20,8 @@ var SD = window.SD || {};
     if (p.cool > 0) p.cool -= dt;
     if (p.bashCool > 0) p.bashCool -= dt;
     if (p.switchT > 0) p.switchT -= dt;
+    var wpw = SD.WEAPONS[p.weapon].power;
+    if (p.bloom > 0 && !G.down('fire')) p.bloom = Math.max(0, p.bloom - (wpw.spreadRecover || 1) * dt);
     // switching
     for (var s = 1; s <= 9; s++) {
       if (!G.pressed('weapon' + s)) continue;
@@ -51,10 +53,12 @@ var SD = window.SD || {};
       return false;
     }
     p.mojo = Math.max(0, p.mojo - w.cost);
-    p.cool = w.cooldown;
+    p.cool = Math.max(p.cool, -(SD.TICK || 1 / 60)) + w.cooldown; // carry the sub-tick remainder: exact fire rates
     var o = G.aim(p);
+    var spread = pw.spread + (pw.spreadGrow ? Math.min((pw.spreadMax || pw.spread) - pw.spread, p.bloom || 0) : 0);
+    if (pw.spreadGrow) p.bloom = (p.bloom || 0) + pw.spreadGrow; // first shots tight, sustained fire blooms
     for (var i = 0; i < pw.count; i++) {
-      var ya = p.angle + (SD.rand() - 0.5) * 2 * pw.spread, pa = p.pitch + (SD.rand() - 0.5) * pw.spread;
+      var ya = p.angle + (SD.rand() - 0.5) * 2 * spread, pa = p.pitch + (SD.rand() - 0.5) * spread;
       var cp = Math.cos(pa);
       G.spawnProjectile(pw, o.x, o.y, o.z, Math.cos(ya) * cp, Math.sin(ya) * cp, Math.sin(pa), { fromPlayer: true, owner: 0, weapon: w.id });
     }
@@ -79,7 +83,8 @@ var SD = window.SD || {};
       if (!G.los(p.x, p.y, ez, e.x, e.y, e.z + e.height * 0.6)) return;
       hits++;
       var nx = d > 1e-4 ? dx / d : Math.cos(p.angle), ny = d > 1e-4 ? dy / d : Math.sin(p.angle);
-      var killed = G.damageEnemy(e, b.damage, { kx: nx * b.knockback, ky: ny * b.knockback, smash: true });
+      var fin = b.finisher && e.hp <= e.maxHp * b.finisher.below ? b.finisher.mul : 1; // finisher on weakened foes
+      var killed = G.damageEnemy(e, b.damage * fin, { kx: nx * b.knockback, ky: ny * b.knockback, smash: true });
       G.fxBurst('fx_spark', e.x - nx * e.radius, e.y - ny * e.radius, e.z + e.height * 0.6, killed ? 0 : 3, 0.6);
     });
     G.emit('bash', { weapon: w.id, hit: hits > 0 });

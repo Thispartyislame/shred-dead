@@ -9,11 +9,11 @@
     legend: {
       '#': { solid: true, wall: 'brick_black' },
       'P': { solid: true, wall: 'poster_wall' },
-      '.': { floor: 'checker_floor', ceil: 'ceiling_tiles', fh: 0, ch: 2.5 },
-      '-': { floor: 'stage_boards', ceil: 'ceiling_tiles', fh: 0.25, ch: 2.5, side: 'stage_skirt' },
-      '_': { floor: 'stage_boards', ceil: 'ceiling_tiles', fh: 0.5, ch: 2.5, side: 'stage_skirt', stage: true },
+      '.': { wall: 'brick_black', floor: 'checker_floor', ceil: 'ceiling_tiles', fh: 0, ch: 2.5 },
+      '-': { wall: 'brick_black', floor: 'stage_boards', ceil: 'ceiling_tiles', fh: 0.25, ch: 2.5, side: 'stage_skirt' },
+      '_': { wall: 'brick_black', floor: 'stage_boards', ceil: 'ceiling_tiles', fh: 0.5, ch: 2.5, side: 'stage_skirt', stage: true },
       'd': { door: { speed: 2 }, wall: 'metal_door', floor: 'concrete', ceil: 'ceiling_tiles', fh: 0, ch: 2 },
-      'c': { floor: 'concrete', ceil: 'ceiling_black', fh: 0, ch: 2.5 }
+      'c': { wall: 'brick_black', floor: 'concrete', ceil: 'ceiling_black', fh: 0, ch: 2.5 }
     },
     rows: [
       '##########',

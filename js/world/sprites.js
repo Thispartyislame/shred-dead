@@ -32,19 +32,21 @@
     power_encore: { size: [32, 32], scale: U, angles: 1, anims: one(4, 8), fullbright: true },
     weapon_twang_gun: { size: [52, 24], scale: U, angles: 1, anims: one() },
     weapon_low_end: { size: [64, 26], scale: U, angles: 1, anims: one() },
-    // props
-    amp_stack: { size: [48, 96], scale: U, angles: 1, anims: one() },
+    // props: drawn at 80 px per unit like the characters (player is 0.875 tall = 70 px); the van is 48 px/unit
+    amp_stack: { size: [44, 88], scale: C, angles: 1, anims: one() },
     drum_kit: { size: [96, 64], scale: C, angles: 1, anims: one() },
-    mic_stand: { size: [20, 72], scale: U, angles: 1, anims: one() },
-    bar_stool: { size: [24, 44], scale: U, angles: 1, anims: one() },
-    table: { size: [48, 44], scale: U, angles: 1, anims: one() },
-    disco_ball: { size: [32, 40], scale: U, angles: 1, anims: one(4, 6), fullbright: true },
-    toilet: { size: [28, 36], scale: U, angles: 1, anims: one() },
-    neon_sign: { size: [48, 28], scale: U, angles: 1, anims: one(2, 1.5), fullbright: true },
-    speaker: { size: [32, 48], scale: U, angles: 1, anims: one() },
+    mic_stand: { size: [20, 68], scale: C, angles: 1, anims: one() },
+    bar_stool: { size: [24, 36], scale: C, angles: 1, anims: one() },
+    table: { size: [46, 36], scale: C, angles: 1, anims: one() },
+    disco_ball: { size: [32, 40], scale: C, angles: 1, anims: one(4, 6), fullbright: true },
+    toilet: { size: [26, 32], scale: C, angles: 1, anims: one() },
+    neon_sign: { size: [48, 28], scale: C, angles: 1, anims: one(2, 1.5), fullbright: true },
+    speaker: { size: [32, 48], scale: C, angles: 1, anims: one() },
     van: { size: [160, 96], scale: 1 / 48, angles: 1, anims: one() },
-    crate: { size: [32, 32], scale: U, angles: 1, anims: one() },
-    trash_can: { size: [28, 36], scale: U, angles: 1, anims: one() },
+    crate: { size: [32, 32], scale: C, angles: 1, anims: one() },
+    trash_can: { size: [28, 36], scale: C, angles: 1, anims: one() },
+    coat_rack: { size: [40, 80], scale: C, angles: 1, anims: one() },
+    mixing_desk: { size: [64, 40], scale: C, angles: 1, anims: one() },
     // projectiles (looping) and effects (play once); centered: drawn centred on their position (engine rule for
     // projectile/fx entities), so the packer must not crop their frames (it crops the others from the top and sides)
     bolt_chord: { size: [24, 24], scale: U, angles: 1, anims: one(3, 15), fullbright: true, centered: true },
@@ -74,8 +76,13 @@
         def = SD.SPRITES[name] = { size: [64, 64], scale: 1 / 64, angles: regions[name + '/' + Object.keys(found[name])[0] + '_1_0'] ? 8 : 1, anims: {} };
       }
       Object.keys(found[name]).forEach(function (anim) {
-        var n = 0; while (regions[name + '/' + anim + '_0_' + n]) n++;
-        if (!n) return;
+        // frames every drawn angle has (0-4 for 8-angle sprites; tools/pack-assets.js warns when angles disagree)
+        var n = Infinity, angs = def.angles === 8 ? 5 : 1;
+        for (var g = 0; g < angs; g++) {
+          var c = 0; while (regions[name + '/' + anim + '_' + g + '_' + c]) c++;
+          if (c || g === 0) n = Math.min(n, c);
+        }
+        if (!n || n === Infinity) return;
         if (!def.anims[anim]) def.anims[anim] = { frames: n, fps: 8, loop: false };
         else def.anims[anim].frames = n;
       });

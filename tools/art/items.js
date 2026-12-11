@@ -79,17 +79,17 @@ S.weapon_twang_gun = [52, 24, 1, (p) => { inst2D(p, 'banjo', 26, 12, 50, -0.25);
 S.weapon_low_end = [64, 26, 1, (p) => { inst2D(p, 'bass', 32, 13, 62, -0.25); p.outline(INK); }];
 
 // ---------- props ----------
-S.amp_stack = [48, 96, 1, (p) => {
+S.amp_stack = [44, 88, 1, (p) => {
   const cab = (y, h) => {
-    p.rect(2, y, 44, h, (x, yy, i, j) => (i < 2 || j < 2 || i > 41 || j > h - 3 ? P('grey', i < 2 || j < 2 ? 2 : 0) : ((x + yy) % 2 ? P('grey', 2) : P('wood', 1))));
-    for (const [x, yy] of [[2, y], [42, y], [2, y + h - 4], [42, y + h - 4]]) p.rect(x, yy, 4, 4, P('metal', 3));
-    p.hline(4, 43, y + 2, P('bone', 2)); p.hline(4, 43, y + h - 3, P('bone', 2));
+    p.rect(2, y, 40, h, (x, yy, i, j) => (i < 2 || j < 2 || i > 37 || j > h - 3 ? P('grey', i < 2 || j < 2 ? 2 : 0) : ((x + yy) % 2 ? P('grey', 2) : P('wood', 1))));
+    for (const [x, yy] of [[2, y], [38, y], [2, y + h - 4], [38, y + h - 4]]) p.rect(x, yy, 4, 4, P('metal', 3));
+    p.hline(4, 39, y + 2, P('bone', 2)); p.hline(4, 39, y + h - 3, P('bone', 2));
   };
-  cab(55, 40); cab(22, 33);
-  p.rect(0, 2, 48, 18, (x, y, i, j) => P('grey', j < 2 ? 2 : 1));
-  p.rect(3, 5, 42, 6, P('gold', 2)); for (let i = 0; i < 7; i++) p.ellipse(7 + i * 5.5, 8, 1.5, 1.5, P('grey', 0));
-  text(p, 'AMP', 4, 13, P('gold', 3)); p.rect(40, 13, 3, 3, P('red', 4));
-  p.hline(18, 30, 0, P('grey', 3)); p.vline(18, 0, 2, P('grey', 3)); p.vline(30, 0, 2, P('grey', 3));
+  cab(53, 35); cab(22, 30);
+  p.rect(0, 2, 44, 18, (x, y, i, j) => P('grey', j < 2 ? 2 : 1));
+  p.rect(3, 5, 38, 6, P('gold', 2)); for (let i = 0; i < 6; i++) p.ellipse(7 + i * 6, 8, 1.5, 1.5, P('grey', 0));
+  text(p, 'AMP', 4, 13, P('gold', 3)); p.rect(36, 13, 3, 3, P('red', 4));
+  p.hline(16, 28, 0, P('grey', 3)); p.vline(16, 0, 2, P('grey', 3)); p.vline(28, 0, 2, P('grey', 3));
   p.outline(INK);
 }];
 S.drum_kit = [96, 64, 1, (p) => {
@@ -105,25 +105,25 @@ S.drum_kit = [96, 64, 1, (p) => {
   text(p, 'STICKY', 37, 42, P('pink', 2)); text(p, 'FLOOR', 39, 48, P('pink', 2));
   p.outline(INK);
 }];
-S.mic_stand = [20, 72, 1, (p) => {
-  p.line(10, 62, 2, 70, P('metal', 2), 2); p.line(10, 62, 18, 70, P('metal', 2), 2); p.vline(10, 62, 71, P('metal', 1));
-  p.rect(9, 24, 2, 40, (x, y, i) => P('metal', i ? 2 : 4));
-  p.line(10, 24, 4, 14, P('metal', 3), 2);
-  p.ellipse(4, 10, 3.5, 4.5, (x, y, dx, dy) => (((x + y) % 2) ? P('metal', 4) : P('metal', 2)));
-  p.rect(3, 14, 3, 3, P('grey', 0));
+S.mic_stand = [20, 68, 1, (p) => {
+  p.line(10, 58, 2, 66, P('metal', 2), 2); p.line(10, 58, 18, 66, P('metal', 2), 2); p.vline(10, 58, 67, P('metal', 1));
+  p.rect(9, 22, 2, 38, (x, y, i) => P('metal', i ? 2 : 4));
+  p.line(10, 22, 4, 13, P('metal', 3), 2);
+  p.ellipse(4, 9, 3.5, 4.5, (x, y, dx, dy) => (((x + y) % 2) ? P('metal', 4) : P('metal', 2)));
+  p.rect(3, 13, 3, 3, P('grey', 0));
   p.outline(INK);
 }];
-S.bar_stool = [24, 44, 1, (p) => {
-  p.ellipse(12, 6, 11, 4.5, (x, y, dx, dy) => P('red', dy < -0.2 ? 4 : dy > 0.4 ? 1 : 3));
-  p.rect(1, 6, 22, 3, P('red', 1));
-  p.rect(11, 10, 3, 30, (x, y, i) => P('metal', i === 0 ? 4 : 2));
-  p.ellipse(12.5, 30, 8, 2, (x, y, dx, dy, d) => (d > 0.45 ? P('metal', 3) : null));
-  p.ellipse(12.5, 41, 9, 2.5, P('metal', 2));
+S.bar_stool = [24, 36, 1, (p) => {
+  p.ellipse(12, 5, 11, 4.5, (x, y, dx, dy) => P('red', dy < -0.2 ? 4 : dy > 0.4 ? 1 : 3));
+  p.rect(1, 5, 22, 3, P('red', 1));
+  p.rect(11, 9, 3, 24, (x, y, i) => P('metal', i === 0 ? 4 : 2));
+  p.ellipse(12.5, 24, 8, 2, (x, y, dx, dy, d) => (d > 0.45 ? P('metal', 3) : null));
+  p.ellipse(12.5, 33, 9, 2.5, P('metal', 2));
   p.outline(INK);
 }];
-S.table = [48, 44, 1, (p) => {
-  p.ellipse(24, 10, 22, 6, (x, y, dx, dy) => P('wood', dy < -0.1 ? 3 : 2)); p.rect(2, 10, 44, 3, P('wood', 1));
-  p.rect(22, 13, 4, 26, (x, y, i) => P('metal', i ? 1 : 3)); p.ellipse(24, 40, 12, 3, P('metal', 1));
+S.table = [46, 36, 1, (p) => {
+  p.ellipse(23, 10, 21, 6, (x, y, dx, dy) => P('wood', dy < -0.1 ? 3 : 2)); p.rect(2, 10, 42, 3, P('wood', 1));
+  p.rect(21, 13, 4, 19, (x, y, i) => P('metal', i ? 1 : 3)); p.ellipse(23, 32, 11, 3, P('metal', 1));
   p.rect(10, 0, 6, 9, (x, y, i, j) => (j < 2 ? P('bone', 4) : P('gold', i ? 3 : 4)));
   p.rect(30, 3, 4, 6, P('lime', 2)); p.rect(31, 0, 2, 3, P('lime', 1));
   p.outline(INK);
@@ -139,11 +139,11 @@ S.disco_ball = [32, 40, 4, (p, f) => {
   sparkle(p, [8, 20, 24, 12][f], [15, 12, 26, 30][f], P('bone', 4));
   p.outline(INK);
 }];
-S.toilet = [28, 36, 1, (p) => {
-  p.rect(4, 2, 20, 12, (x, y, i, j) => P('bone', i < 3 ? 4 : i > 16 ? 2 : 3)); p.rect(3, 1, 22, 2, P('bone', 4));
-  p.ellipse(14, 19, 11, 4, P('bone', 4)); p.ellipse(14, 19, 7.5, 2.5, P('teal', 2));
-  p.poly([[6, 21], [22, 21], [19, 34], [9, 34]], (x, y) => P('bone', x < 12 ? 3 : 2));
-  p.rect(20, 5, 3, 2, P('metal', 4));
+S.toilet = [26, 32, 1, (p) => {
+  p.rect(4, 2, 18, 10, (x, y, i, j) => P('bone', i < 3 ? 4 : i > 14 ? 2 : 3)); p.rect(3, 1, 20, 2, P('bone', 4));
+  p.ellipse(13, 16, 10, 4, P('bone', 4)); p.ellipse(13, 16, 7, 2.5, P('teal', 2));
+  p.poly([[5, 18], [21, 18], [18, 31], [8, 31]], (x, y) => P('bone', x < 11 ? 3 : 2));
+  p.rect(18, 5, 3, 2, P('metal', 4));
   p.outline(INK);
 }];
 S.neon_sign = [48, 28, 2, (p, f) => {
@@ -190,6 +190,28 @@ S.trash_can = [28, 36, 1, (p) => {
   p.outline(INK);
 }];
 
+S.coat_rack = [40, 80, 1, (p) => {
+  p.line(20, 72, 6, 79, P('wood', 1), 2); p.line(20, 72, 34, 79, P('wood', 1), 2); p.line(20, 72, 20, 79, P('wood', 1), 2);
+  p.rect(19, 6, 3, 68, (x, y, i) => P('wood', i ? 2 : 3)); p.ellipse(20.5, 5, 3, 3, P('gold', 3));
+  for (const s of [-1, 1]) p.line(20, 12, 20 + s * 9, 8, P('wood', 3), 2);
+  // hanging coats: a leather jacket, a flannel, a denim jacket with a pin
+  const coat = (x, top, w, h, fill) => { p.poly([[x - w / 2 + 2, top], [x + w / 2 - 2, top], [x + w / 2, top + h], [x - w / 2, top + h]], fill); p.vline(x, top + 2, top + h - 1, P('ink', 0)); };
+  coat(11, 10, 14, 34, (x, y) => P('grey', x < 9 ? 2 : 1));
+  coat(29, 10, 14, 30, (x, y) => P('red', 2 + (((x % 6) < 2 || (y % 6) < 2) ? -1 : 0)));
+  coat(20, 14, 12, 24, (x, y) => P('denim', x < 18 ? 3 : 2)); p.set(17, 22, P('pink', 4)); p.set(22, 26, P('gold', 4));
+  p.ellipse(20.5, 10, 5, 2.5, P('red', 3)); // a scarf hook
+  p.outline(INK);
+}];
+S.mixing_desk = [64, 40, 1, (p) => {
+  p.poly([[2, 12], [62, 12], [64, 26], [0, 26]], (x, y) => P('grey', y < 15 ? 3 : 2));
+  p.rect(0, 26, 64, 14, (x, y, i, j) => P('grey', j < 2 ? 1 : 0));
+  for (let i = 0; i < 12; i++) { const x = 5 + i * 5; p.vline(x, 14, 24, P('grey', 0)); p.rect(x - 1, 16 + ((i * 7) % 7), 3, 2, P('bone', 4)); p.set(x, 13, [P('lime', 4), P('gold', 4), P('red', 4)][i % 3]); }
+  for (let i = 0; i < 8; i++) p.set(8 + i * 7, 29, P('cyan', 4));
+  p.rect(22, 2, 20, 10, P('grey', 1)); p.rect(23, 3, 18, 8, (x, y, i, j) => (j > 7 - (i % 7) ? P('lime', 3) : P('cyan', 0))); // meter screen
+  p.rect(4, 31, 10, 6, P('bone', 3)); text(p, 'MIX', 3, 32, P('red', 2));
+  p.outline(INK);
+}];
+
 // ---------- projectiles & effects (fullbright) ----------
 S.bolt_chord = [24, 24, 3, (p, f) => {
   glowDisc(p, 12, 12, 10, 'pink');
@@ -233,13 +255,21 @@ S.fx_hairspray = [32, 32, 4, (p, f) => {
   if (f >= 2) for (let y = 0; y < 32; y++) for (let x = 0; x < 32; x++) if (dith(x, y) < (f - 1) * 0.3) p.clear(x, y);
 }];
 
+// things that stand on the floor get their lowest pixel on the bottom row (the feet line)
+const CENTRED = /^(fx_|enemy_)|^(bolt_chord|note_pellet|bass_wave)$/;
+function ground(p) {
+  let low = -1;
+  for (let y = p.h - 1; y >= 0 && low < 0; y--) for (let x = 0; x < p.w; x++) if (p.alpha(x, y)) { low = y; break; }
+  const dy = p.h - 1 - low; if (low < 0 || !dy) return p;
+  const q = new Pix(p.w, p.h); q.blit(p, 0, dy); return q;
+}
 function generate() {
   const prefixes = [];
   for (const name of Object.keys(S)) {
     const [w, h, frames, draw] = S[name];
-    for (let f = 0; f < frames; f++) { const p = new Pix(w, h); draw(p, f); save(`sprites/${name}/idle_0_${f}.png`, p); }
+    for (let f = 0; f < frames; f++) { let p = new Pix(w, h); draw(p, f); if (!CENTRED.test(name)) p = ground(p); save(`sprites/${name}/idle_0_${f}.png`, p); }
     prefixes.push(`sprites/${name}/`);
   }
   return prefixes;
 }
-module.exports = { generate, S, inst2D, star, glowDisc, note };
+module.exports = { generate, S, inst2D, star, glowDisc, note, ground };

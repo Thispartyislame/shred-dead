@@ -43,11 +43,11 @@ const tests = {
       return n;
     };
     const a = shotsIn('old_faithful', 1.0); check(a === 3, 'old faithful ~0.35 s cooldown: 3 shots in 1 s, got ' + a);
-    const b = shotsIn('twang_gun', 1.0); check(b >= 10 && b <= 12, 'twang gun ~0.09 s: 10-12 shots/s, got ' + b);
-    const c = shotsIn('low_end', 1.0); check(c === 2, 'low end ~0.9 s: 2 shots in 1 s, got ' + c);
+    const b = shotsIn('twang_gun', 1.0); check(b >= 11 && b <= 13, 'twang gun ~0.085 s: 11-13 shots/s, got ' + b);
+    const c = shotsIn('low_end', 1.0); check(c === 2, 'low end ~0.8 s: 2 shots in 1 s, got ' + c);
     check(s.last('shot').instrument === 'bass' && s.last('shot').weapon === 'low_end', 'shot event fields');
-    p.mojo = 4; s.step(1); s.clear(); s.hold({ fire: true }); s.step(0.5); s.hold({});
-    check(s.count('shot') === 0 && p.mojo === 4, 'low end needs 5 mojo');
+    const need = W.low_end.cost; p.mojo = need - 1; s.step(1); s.clear(); s.hold({ fire: true }); s.step(0.5); s.hold({});
+    check(s.count('shot') === 0 && p.mojo === need - 1, 'low end needs ' + need + ' mojo');
     check(s.events.some(e => e.name === 'sfx' && e.data.name === 'empty'), 'dry fire click');
   },
   'each instrument damages an enemy'() {
@@ -68,7 +68,8 @@ const tests = {
     s = make(); s.SD.game.debug.god(true); s.SD.game.debug.give('low_end'); s.step(0.4);
     const c = s.spawn('windmill', 6.5, 3.5), d = s.spawn('windmill', 8.0, 3.5); freeze(c); freeze(d);
     s.p.angle = 0; s.p.pitch = 0; s.press('fire'); s.step(1);
-    check(c.hp === 45 && d.hp === 45, 'bass wave pierces both: ' + c.hp + ', ' + d.hp);
+    const LD = s.SD.WEAPONS.low_end.power.damage;
+    check(c.hp === 90 - LD && d.hp === 90 - LD, 'bass wave pierces both: ' + c.hp + ', ' + d.hp);
     check(c.vx > 0 || c.x > 6.5, 'knockback pushes away');
     check(s.events.some(e => e.name === 'shake' && e.data.amount >= 0.5), 'low end shakes the screen');
   },
@@ -76,11 +77,15 @@ const tests = {
     const s = make(); s.SD.game.debug.god(true);
     const e = s.spawn('windmill', 4.6, 3.5); freeze(e);
     s.p.angle = 0; const m0 = s.p.mojo;
+    const B = s.SD.WEAPONS.old_faithful.bash;
     s.press('bash');
-    check(e.hp === 90 - 32, 'bash damage 32, hp ' + e.hp); check(s.p.mojo === m0, 'no mojo');
+    check(e.hp === 90 - B.damage, 'bash damage ' + B.damage + ', hp ' + e.hp); check(s.p.mojo === m0, 'no mojo');
     check(s.last('bash').hit === true && s.last('bash').weapon === 'old_faithful', 'bash event');
-    s.press('bash'); check(e.hp === 58, 'bash cooldown 0.5 s');
-    s.step(0.5); e.hp = 10; s.clear(); s.press('bash');
+    s.press('bash'); check(e.hp === 90 - B.damage, 'bash cooldown');
+    const back = () => { e.x = 4.6; e.y = 3.5; e.vx = e.vy = 0; };
+    s.step(B.cooldown); back(); e.maxHp = 200; e.hp = 60; s.press('bash');
+    check(e.hp === 60 - B.damage * B.finisher.mul, 'finisher: double damage below 35% hp, hp ' + e.hp);
+    s.step(B.cooldown); back(); e.hp = 10; s.clear(); s.press('bash');
     check(e.dead && s.last('kill').smash === true, 'smash kill');
     check(s.SD.hitstops.includes(80), 'hitstop 80 ms');
     near(s.p.hype, 15, 1e-9, 'smash hype');
@@ -207,7 +212,7 @@ const tests = {
     const s = make(), p = s.p;
     const b = s.spawn('blues', 12.5, 1.5, Math.PI);
     for (let i = 0; i < 600 && !s.count('player_hurt'); i++) { s.step(1 / 60); if (p.y < 4.5) p.vy = 2; else p.vy = 0; b.x = 12.5; b.y = 1.5; }
-    check(s.count('player_hurt') > 0 && s.last('player_hurt').damage === 14, 'bent note hit a moving player');
+    check(s.count('player_hurt') > 0 && s.last('player_hurt').damage === s.SD.ENEMIES.blues.attacks[0].damage, 'bent note hit a moving player');
   },
   'projectiles break glass'() {
     const lv = JSON.parse(JSON.stringify(H.TEST_LEVEL));
@@ -237,16 +242,18 @@ const tests = {
   'holding bash keeps swinging at the bash cooldown'() {
     const s = make(); s.SD.game.debug.god(true);
     const e = s.spawn('lefty', 4.4, 3.5, Math.PI); freeze(e); // lots of hp
-    s.p.angle = 0; s.hold({ bash: true }); s.step(1.1); s.hold({});
-    check(s.count('bash') === 3 && e.hp === 1200 - 3 * 32, 'held bash: 3 swings in 1.1 s, got ' + s.count('bash') + ', hp ' + e.hp);
+    const B = s.SD.WEAPONS.old_faithful.bash;
+    s.p.angle = 0; s.hold({ bash: true }); s.step(2 * B.cooldown + 0.1); s.hold({});
+    check(s.count('bash') === 3 && e.hp === e.maxHp - 3 * B.damage, 'held bash: 3 swings, got ' + s.count('bash') + ', hp ' + e.hp);
   },
   'bash in a doorway reaches an enemy standing in the door cell'() {
     const s = make(); s.SD.game.debug.god(true);
     s.mover(9, 6).target = 1; s.step(1);
     s.teleport(9.5, 5.3, Math.PI / 2);
     const e = s.spawn('windmill', 9.5, 6.0, -Math.PI / 2); freeze(e);
-    s.press('bash'); check(e.hp === 90 - 32, 'doorway bash, hp ' + e.hp);
-    s.teleport(9.2, 7.6, -Math.PI / 2); s.step(0.6); s.press('bash'); check(e.hp === 90 - 64, 'from the other side, hp ' + e.hp);
+    const BD = s.SD.WEAPONS.old_faithful.bash.damage;
+    s.press('bash'); check(e.hp === 90 - BD, 'doorway bash, hp ' + e.hp);
+    s.teleport(9.2, 7.6, -Math.PI / 2); s.step(0.6); s.press('bash'); check(e.hp === 90 - 2 * BD, 'from the other side, hp ' + e.hp);
   },
   // Regression companion: a crowd jammed in a doorway keeps cycling attacks (no enemy holds a token or sits in
   // windup/recover/burst forever) and the token count never exceeds the limit.

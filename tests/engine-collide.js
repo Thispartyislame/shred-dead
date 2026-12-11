@@ -31,11 +31,29 @@ module.exports = async function () {
 
       // door (10,4): blocks closed, opens over time, never closes on someone
       e = ent(9.5, 4.5); C.move(e, 2, 0); out.doorClosedX = e.x;
+      // shots land on the panel (drawn at the cell centre), not the cell edge
+      let hp = C.ray(9.5, 4.5, 1, 1, 0, 0, 10); out.rayDoor = hp && [+hp.x.toFixed(3), hp.cx, hp.cy, hp.surface, hp.panel, hp.normal];
+      hp = C.ray(12.5, 4.5, 1, -1, 0, 0, 10); out.rayDoorBack = hp && +hp.x.toFixed(3);
+      hp = C.sweep(9.5, 4.5, 1, 2, 0, 0, 0.1); out.sweepDoor = hp && [+hp.x.toFixed(3), hp.cx, hp.surface];
+      hp = C.sweep(10.2, 4.5, 1, 1, 0, 0, 0.1); out.sweepDoorInside = hp && +hp.x.toFixed(3); // starts in the recess
+      out.recessFits = C.fits(10.15, 4.5, 0, 0.25, 0.875);
       mover(10, 4).target = 1; SD.debug.step(1000); out.doorOpen = mover(10, 4).open;
       e = ent(9.5, 4.5); C.move(e, 2, 0); out.doorOpenX = e.x;
       SD.world.entities.push(Object.assign(ent(10.5, 4.5), { id: 77, kind: 'enemy' }));
       mover(10, 4).target = 0; SD.debug.step(1000); out.doorHeld = mover(10, 4).open;
       SD.world.entities.length = 0; SD.debug.step(1000); out.doorClosed = mover(10, 4).open;
+
+      // flush secret door (16,7), flush 'n': panel against the north wall face (y = 7)
+      e = ent(16.5, 5.5); C.move(e, 0, 3); out.flushStop = e.y;
+      hp = C.ray(16.5, 5.5, 1, 0, 1, 0, 10); out.flushRay = hp && [+hp.y.toFixed(3), hp.cx, hp.cy, hp.panel, hp.normal];
+      hp = C.ray(16.5, 9.5, 1, 0, -1, 0, 10); out.flushRayBack = hp && +hp.y.toFixed(3);
+      hp = C.sweep(16.5, 5.5, 1, 0, 3, 0, 0.1); out.flushSweep = hp && [+hp.y.toFixed(3), hp.cx, hp.cy];
+      out.flushLos = C.los(16.5, 6.5, 1, 16.5, 8.5, 1);
+      mover(16, 7).target = 1; SD.debug.step(1000); out.flushOpen = mover(16, 7).open;
+      e = ent(16.5, 5.5); C.move(e, 0, 3); out.flushPass = e.y;
+      out.flushLosOpen = C.los(16.5, 6.5, 1, 16.5, 8.5, 1);
+      SD.world.entities.length = 0;
+      mover(16, 7).target = 0; SD.debug.step(1000);
 
       // lift (4,9) carries what stands on it
       const rider = Object.assign(ent(4.5, 9.5), { id: 5, kind: 'enemy' }); SD.world.entities.push(rider);
@@ -48,6 +66,7 @@ module.exports = async function () {
       e = ent(6.5, 6.5); C.move(e, 0, 1); out.glassY = e.y;
       out.losGlass = C.los(6.5, 6.5, 1, 6.5, 8.5, 1);
       const rg = C.ray(6.5, 6.5, 1, 0, 1, 0, 10); out.rayGlass = rg && [rg.glass, rg.cx, rg.cy, +rg.dist.toFixed(3)];
+      const sg = C.sweep(6.5, 6.5, 1, 0, 2, 0, 0.1); out.sweepGlass = sg && [sg.glass, +sg.y.toFixed(3)];
       out.broke = SD.engine.breakGlass(6, 7); out.broke2 = SD.engine.breakGlass(6, 7);
       e = ent(6.5, 6.5); C.move(e, 0, 1); out.glassBrokenY = e.y;
 
@@ -111,12 +130,26 @@ module.exports = async function () {
     check(JSON.stringify(r.floorAt) === '[0.5,0.25,0]' && r.ceilAt === 0.8 && r.cellAt === 'door', 'floorAt/ceilAt/cellAt ' + JSON.stringify([r.floorAt, r.ceilAt]));
     check(near(r.groundEdge, 0.25), 'groundZ under circle ' + r.groundEdge);
     check(near(r.fastX, 9.75), 'fast move through wall ' + r.fastX);
-    check(near(r.doorClosedX, 9.75), 'closed door blocks ' + r.doorClosedX);
+    check(near(r.doorClosedX, 10.18), 'closed door blocks at its panel ' + r.doorClosedX);
+    check(r.rayDoor && near(r.rayDoor[0], 10.43, 0.002) && r.rayDoor[1] === 10 && r.rayDoor[2] === 4 && r.rayDoor[3] === 'wall' && r.rayDoor[4] === true &&
+      JSON.stringify(r.rayDoor[5]) === '[-1,0,0]', 'ray hits the door panel ' + JSON.stringify(r.rayDoor));
+    check(near(r.rayDoorBack, 10.57, 0.002), 'ray from the other side hits the far panel face ' + r.rayDoorBack);
+    check(r.sweepDoor && near(r.sweepDoor[0], 10.33, 0.005) && r.sweepDoor[1] === 10 && r.sweepDoor[2] === 'wall', 'sweep hits the door panel ' + r.sweepDoor);
+    check(near(r.sweepDoorInside, 10.33, 0.005), 'sweep from inside the recess ' + r.sweepDoorInside);
+    check(r.recessFits, 'can stand in the door recess');
     check(r.doorOpen >= 0.9 && near(r.doorOpenX, 11.5), 'open door passes ' + r.doorOpen + ' ' + r.doorOpenX);
     check(r.doorHeld === 1 && r.doorClosed === 0, 'door holds for occupant then closes ' + r.doorHeld + ' ' + r.doorClosed);
+    check(near(r.flushStop, 6.75), 'flush door blocks at the wall face ' + r.flushStop);
+    check(r.flushRay && near(r.flushRay[0], 7, 0.002) && r.flushRay[1] === 16 && r.flushRay[2] === 7 && r.flushRay[3] === true &&
+      JSON.stringify(r.flushRay[4]) === '[0,-1,0]', 'ray hits the flush face ' + JSON.stringify(r.flushRay));
+    check(near(r.flushRayBack, 7.14, 0.002), 'ray from behind hits the back of the flush panel ' + r.flushRayBack);
+    check(r.flushSweep && near(r.flushSweep[0], 6.9, 0.005) && r.flushSweep[1] === 16, 'sweep hits the flush face ' + r.flushSweep);
+    check(!r.flushLos && r.flushLosOpen && r.flushOpen >= 0.9 && near(r.flushPass, 8.5), 'flush door opens and passes ' + JSON.stringify([r.flushOpen, r.flushPass]));
     check(near(r.liftMid[0], 0.5, 0.02) && near(r.liftMid[1], r.liftMid[0]) && near(r.liftMid[2], r.liftMid[0]), 'lift moving ' + r.liftMid);
     check(r.liftTop[0] === 1 && r.liftTop[1] === 1, 'lift top carries rider ' + r.liftTop);
-    check(near(r.glassY, 6.75) && r.losGlass && r.rayGlass[0] === true && r.rayGlass[1] === 6 && r.rayGlass[2] === 7, 'glass ' + JSON.stringify([r.glassY, r.losGlass, r.rayGlass]));
+    check(near(r.glassY, 7.18) && r.losGlass && r.rayGlass[0] === true && r.rayGlass[1] === 6 && r.rayGlass[2] === 7 && near(r.rayGlass[3], 0.93, 0.002),
+      'glass blocks at its pane ' + JSON.stringify([r.glassY, r.losGlass, r.rayGlass]));
+    check(r.sweepGlass && r.sweepGlass[0] === true && near(r.sweepGlass[1], 7.33, 0.005), 'sweep hits the glass pane ' + r.sweepGlass);
     check(r.broke === true && r.broke2 === false && near(r.glassBrokenY, 7.5), 'broken glass passes ' + r.glassBrokenY);
     check(near(r.rayWall[0], 8.5) && r.rayWall[1] === 10 && r.rayWall[2] === 1 && r.rayWall[3] === null, 'ray wall ' + r.rayWall);
     check(r.rayEnt[0] === 9 && near(r.rayEnt[1], 3.7) && r.rayEnt[2] === null, 'ray entity ' + r.rayEnt);

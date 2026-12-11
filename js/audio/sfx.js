@@ -76,7 +76,10 @@ SD.audio = SD.audio || {};
       tn(r, t + 0.02, { type: 'square', f0: 2600, f1: 900, dur: 0.12, gain: 0.08 }, d);
     },
     bash_swing: function (r, t, d) { nz(r, t, { dur: 0.16, a: 0.04, gain: 0.18, filter: { type: 'bandpass', f: 700, q: 1.5, f1: 2200 } }, d); },
-    bash_hit: function (r, t, d) { S.kick(r, t, 0.8, d); nz(r, t, { dur: 0.1, gain: 0.35, filter: { type: 'bandpass', f: 1200, q: 1 } }, d); S.pluck(r, t, { inst: 'electric', notes: [40, 41], vel: 0.25, drive: 8, dur: 0.25 }, d); },
+    bash_hit: function (r, t, d, info) { // thud + crunch + a palm-muted in-key chug (percussive, no pitch clash)
+      S.kick(r, t, 0.8, d); nz(r, t, { dur: 0.1, gain: 0.35, filter: { type: 'bandpass', f: 1200, q: 1 } }, d);
+      var n = keyNotes(info, 40, 52); S.pluck(r, t, { inst: 'electric', model: 'mute', notes: [n[0], n[0] + 12], vel: 0.35, drive: 8, dur: 0.12 }, d);
+    },
     hurt: function (r, t, d) { tn(r, t, { type: 'sawtooth', f0: 240, f1: 140, dur: 0.22, gain: 0.25, filter: { type: 'bandpass', f: 800, q: 2.5, f1: 500 } }, d); tn(r, t, { type: 'sine', f0: 120, f1: 60, dur: 0.15, gain: 0.35 }, d); },
     player_dead: function (r, t, d, info) { // sad descending guitar
       var n = scaleNotes(info, 52, 64);

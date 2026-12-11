@@ -9,7 +9,7 @@ SD.audio = SD.audio || {};
   A.lastNotes = [];          // recent shot notes {t, instrument, notes, chord} (debug/tests)
   A.song = T.defaultSong();
   var shotVoices = [], spatials = [], cueLast = {}, offset = null, titleT0 = 0, vol = {}, wasPaused = false;
-  var encoreOn = false;
+  var encoreOn = false, LATENCY = 0.04;
 
   function on(name, fn) { if (SD.on) SD.on(name, fn); }
   function worldTime() { return (SD.world && typeof SD.world.time === 'number') ? SD.world.time : 0; }
@@ -19,7 +19,11 @@ SD.audio = SD.audio || {};
     if (!p) return null;
     return { x: p.x, y: p.y, z: (p.z || 0) + 0.64, angle: p.angle || 0 };
   }
-  A.songTime = function () { return gameState() === 'playing' ? worldTime() : (A.ctx ? A.ctx.currentTime - titleT0 : 0); };
+  // Song time the band is sounding right now (ctx time - band offset); falls back to the world clock.
+  A.songTime = function () {
+    if (A.ctx && offset != null) return A.ctx.currentTime - offset;
+    return gameState() === 'playing' ? worldTime() : (A.ctx ? A.ctx.currentTime - titleT0 : 0);
+  };
 
   // ---- Context ---------------------------------------------------------------------------------------
   A.unlock = function (force) {
@@ -58,6 +62,26 @@ SD.audio = SD.audio || {};
     A.rig.sfx.gain.setTargetAtTime(sf * sf, t, 0.02);
   }
   A.applySettings = function () { applyVolumes(true); };
+  // Options preview: play a short sample through the matching bus so volume changes are audible, even while
+  // paused (the context is resumed for a moment, then suspended again if the game is still paused).
+  var previewTimer = null;
+  A.preview = function (kind) {
+    if (!A.unlock(false) || !A.rig) return false;
+    var c = A.ctx;
+    try { if (c.state === 'suspended') c.resume(); } catch (e) {}
+    applyVolumes(true);
+    var t = c.currentTime + 0.02, song = A.song, ch = T.chordAt(song, A.songTime());
+    var root = T.chordTones(song, ch, 40, 52)[0] || 40;
+    if (kind === 'music') {
+      S.kick(A.rig, t, 0.8, A.rig.drums); S.hat(A.rig, t + 0.12, 0.8, false, A.rig.drums);
+      S.pluck(A.rig, t, { inst: 'electric', notes: T.chordTones(song, ch, 52, 67).slice(0, 4), vel: 0.4, drive: 1.3, strum: 0.012, dur: 0.6 }, A.rig.band);
+    } else {
+      S.pluck(A.rig, t, { inst: 'electric', notes: [root, root + 12], vel: 0.6, drive: 6 }, A.rig.sfx);
+    }
+    if (previewTimer) clearTimeout(previewTimer);
+    previewTimer = setTimeout(function () { previewTimer = null; if (isPaused() && A.ctx) try { A.ctx.suspend(); } catch (e) {} }, 900);
+    return true;
+  };
 
   function setSongFromLevel() {
     var lv = (SD.world && SD.world.level) || (SD.LEVELS && SD.LEVELS.gig);
@@ -67,20 +91,27 @@ SD.audio = SD.audio || {};
 
   // ---- Shots: every shot is a note of the song, played immediately ------------------------------------
   // Plays on any rig at time t. Returns {notes, out, end}.
+  // Per-instrument loudness so every instrument sits at a similar level above the band, whatever intensity
+  // combat sends (intensity only shades the level a little and changes brightness/drive).
+  var LOUD = { electric: 1.0, banjo: 5.5, bass: 0.6 };
+  A.LOUD = LOUD;
   function playShot(rig, t, song, picker, e, songT) {
-    var inst = e.instrument || 'electric', inten = e.intensity == null ? 0.5 : e.intensity;
-    var pk = e.notes ? { notes: e.notes, root: e.notes[0], chord: '', velocity: 0.55 + 0.45 * inten } // forced notes (tests)
+    var inst = e.instrument || 'electric', inten = e.intensity == null ? 0.5 : Math.max(0, Math.min(1, e.intensity));
+    var pk = e.notes ? { notes: e.notes, root: e.notes[0], chord: '' } // forced notes (tests)
       : picker.pick(song, inst, inten, songT);
+    var vel = (LOUD[inst] || LOUD.electric) * (0.8 + 0.2 * inten);
     var out, f = T.mtof(pk.root);
+    S.duck(rig, t, 4.5);
     if (inst === 'banjo') {
-      out = S.pluck(rig, t, { inst: 'banjo', notes: pk.notes, vel: 0.5 * pk.velocity }, rig.sfx);
+      out = S.pluck(rig, t, { inst: 'banjo', notes: pk.notes, vel: vel }, rig.sfx);
+      S.noise(rig, t, { dur: 0.012, gain: 0.22 * vel, filter: { type: 'highpass', f: 2500 } }, rig.sfx); // pick click
     } else if (inst === 'bass') {
-      out = S.pluck(rig, t, { inst: 'bass', notes: pk.notes, vel: 0.75 * pk.velocity, drive: 2.5 }, rig.sfx);
-      S.tone(rig, t, { type: 'sine', f0: f * 2, f1: f, glide: 0.06, dur: 0.45, gain: 0.45 * pk.velocity }, rig.sfx); // sub shockwave
-      S.noise(rig, t, { dur: 0.12, gain: 0.15, filter: { type: 'lowpass', f: 400 } }, rig.sfx);
+      out = S.pluck(rig, t, { inst: 'bass', notes: pk.notes, vel: vel, drive: 2.5 }, rig.sfx);
+      S.tone(rig, t, { type: 'sine', f0: f * 2, f1: f, glide: 0.06, dur: 0.45, gain: 0.6 * vel }, rig.sfx); // sub shockwave
+      S.noise(rig, t, { dur: 0.12, gain: 0.2 * vel, filter: { type: 'lowpass', f: 400 } }, rig.sfx);
     } else {
-      out = S.pluck(rig, t, { inst: inst === 'electric' ? 'electric' : inst, notes: pk.notes, vel: 0.65 * pk.velocity, drive: 4 + inten * 5, strum: 0.004 }, rig.sfx);
-      S.tone(rig, t, { type: 'sine', f0: T.mtof(pk.root + 24), dur: 0.12, gain: 0.05 }, rig.sfx); // magic shimmer, in key
+      out = S.pluck(rig, t, { inst: inst === 'electric' ? 'electric' : inst, notes: pk.notes, vel: vel, drive: 4 + inten * 5, strum: 0.004 }, rig.sfx);
+      S.tone(rig, t, { type: 'sine', f0: T.mtof(pk.root + 24), dur: 0.12, gain: 0.08 * vel }, rig.sfx); // magic shimmer, in key
     }
     return { notes: pk.notes, chord: pk.chord, out: out, end: out ? out._end : t + 0.5 };
   }
@@ -88,7 +119,7 @@ SD.audio = SD.audio || {};
 
   function onShot(e) {
     e = e || {};
-    var songT = worldTime();
+    var songT = A.songTime();       // the chord the band is actually sounding, not the (slightly earlier) world clock
     if (!A.rig) { // still pick the note so the riff state follows the game even when silent
       var pk = A.picker.pick(A.song, e.instrument || 'electric', e.intensity, songT);
       remember(songT, e.instrument, pk.notes, pk.chord); return;
@@ -140,9 +171,11 @@ SD.audio = SD.audio || {};
       if (!e) return;
       enemyCue(e.type, 'death', e, 0.05);
       if (e.smash) { A.cue('smash'); A.cue('crowd_cheer', null, null, 1); } else A.cue('kill_pop', e, null, 0.05);
+      var pl = SD.world && SD.world.player;
+      if (pl && pl.combo >= 3) A.cue('crowd_cheer', null, null, 2);   // the crowd loves a combo
     });
     on('player_hurt', function () { A.cue('hurt', null, null, 0.12); });
-    on('player_dead', function () { A.cue('player_dead'); if (A.band) A.band.setIntensity('off'); });
+    on('player_dead', function () { A.cue('player_dead'); A.cue('crowd_boo'); if (A.band) { A.band.setIntensity('off'); A.band.setCrowd(0.1); } });
     on('pickup', function (e) { var t = (e && e.type) || ''; A.cue(PICKUP[t] || (t.indexOf('weapon_') === 0 ? 'pickup_weapon' : 'pickup_mojo')); });
     on('weapon_switch', function () { A.cue('weapon_switch'); });
     on('enemy_alert', function (e) { if (e) enemyCue(e.type, 'alert', e, 0.5); });
@@ -183,10 +216,23 @@ SD.audio = SD.audio || {};
     else if (st === 'dead' || st === 'end') songT = null;
     else songT = now - titleT0;                               // title: free-running clock
     if (songT != null) {
-      var target = now - songT + 0.06;
-      if (offset == null || Math.abs(target - offset) > 0.1) offset = target; else offset += (target - offset) * 0.05;
-      A.band.update(songT, offset, 0.15);
+      // Band clock: ctxTime = songTime + offset. The offset follows the world clock smoothly: hard reset on big
+      // jumps (restart, pause), otherwise slewed by at most 3% of real time, so jitter and hit-stop stalls
+      // (80 ms Smash freezes) are absorbed without the band stuttering or drifting away from the beat lights.
+      var target = now - songT + LATENCY;
+      if (offset == null || Math.abs(target - offset) > 0.3) offset = target;
+      else if (!(SD._hitstopTicks > 0)) {
+        var maxSlew = 0.03 * Math.max(0.004, Math.min(0.1, realDt || 1 / 60));
+        offset += Math.max(-maxSlew, Math.min(maxSlew, (target - offset) * 0.2));
+      }
+      A.band.update(now - offset, offset, 0.15);
     } else offset = null;
+    // The crowd follows the hype meter (and goes wild during an Encore).
+    var pl = SD.world && SD.world.player;
+    if (st === 'playing' && pl && A.band) {
+      var lvl = (pl.powerups && pl.powerups.encore > 0) ? 0.95 : 0.12 + 0.6 * Math.max(0, Math.min(1, (pl.hype || 0) / 100));
+      if (Math.abs(lvl - A.band.crowdLevel) > 0.03) A.band.setCrowd(lvl);
+    }
     // Positional voices follow the listener (and their entity if it is still around).
     var L = listener();
     if (L && spatials.length) {

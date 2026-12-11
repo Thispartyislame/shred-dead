@@ -7,7 +7,7 @@ const C6 = {
   enemies: ['shredder', 'grunge', 'blues', 'windmill', 'lefty'],
   npcs: { drummer: ['play'], bassist: ['play', 'hide'] },
   pickups: ['nachos', 'energy_drink', 'picks', 'leather_jacket', 'key_pass', 'power_encore', 'weapon_twang_gun', 'weapon_low_end'],
-  props: ['amp_stack', 'drum_kit', 'mic_stand', 'bar_stool', 'table', 'disco_ball', 'toilet', 'neon_sign', 'speaker', 'van', 'crate', 'trash_can'],
+  props: ['amp_stack', 'drum_kit', 'mic_stand', 'bar_stool', 'table', 'disco_ball', 'toilet', 'neon_sign', 'speaker', 'van', 'crate', 'trash_can', 'coat_rack', 'mixing_desk'],
   fx: ['bolt_chord', 'note_pellet', 'bass_wave', 'enemy_arpeggio', 'enemy_bent_note', 'enemy_flame', 'fx_puff', 'fx_spark', 'fx_picks', 'fx_glitter', 'fx_hairspray'],
   weapons: ['old_faithful', 'twang_gun', 'low_end'], icons: ['stamina', 'leather', 'mojo', 'hype', 'pass', 'encore'], faces: ['face_ok', 'face_hurt', 'face_rock']
 };

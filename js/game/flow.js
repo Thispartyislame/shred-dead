@@ -98,8 +98,10 @@ var SD = window.SD || {};
     if (W.i >= list.length) { W.active = false; W.done = true; return; }
     var w = list[W.i];
     W.t = -(w.delay || 0); W.queue = []; W.members = [];
-    (w.spawns || []).forEach(function (s) {
-      for (var k = 0; k < (s.count || 1); k++) W.queue.push({ t: k * (s.every || 0), spawner: s.spawner, enemy: s.enemy });
+    var C = SD.WAVE_CFG || {}, t0 = 0;
+    (w.spawns || []).forEach(function (s) { // groups enter one after another, `every` apart within a group
+      for (var k = 0; k < (s.count || 1); k++) W.queue.push({ t: t0 + k * (s.every || 0), spawner: s.spawner, enemy: s.enemy });
+      t0 += C.groupStagger || 0;
     });
     W.queue.sort(function (a, b) { return a.t - b.t; });
     G.emit('wave_start', { index: W.i, total: list.length });
@@ -108,7 +110,10 @@ var SD = window.SD || {};
     var W = G.waves;
     if (!W.active) return;
     W.t += dt;
-    while (W.queue.length && W.queue[0].t <= W.t) {
+    var maxAlive = (SD.WAVE_CFG || {}).maxAlive || 1e9;
+    var alive = W.members.filter(function (e) { return !e.dead; }).length;
+    while (W.queue.length && W.queue[0].t <= W.t && alive < maxAlive) {
+      alive++;
       var q = W.queue.shift(), pts = (SD.world.level.spawners || {})[q.spawner] || [];
       if (!pts.length) continue;
       var n = W.counters[q.spawner] = (W.counters[q.spawner] || 0) + 1, pt = pts[(n - 1) % pts.length];

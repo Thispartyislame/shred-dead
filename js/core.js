@@ -193,6 +193,15 @@ SD.beatInfo = function (time) {
   return { beat: Math.floor(b), phase: b - Math.floor(b), bpm: bpm };
 };
 
+// Systems are kept sorted in place (input -> game -> movers -> beat; unknown names between game and movers).
+// Re-sorted only when the array or its members change.
+var sdSysCache = { arr: null, list: [] };
+function sdSystemsChanged() {
+  var s = SD.systems, c = sdSysCache.list;
+  if (sdSysCache.arr !== s || s.length !== c.length) return true;
+  for (var i = 0; i < s.length; i++) if (s[i] !== c[i]) return true;
+  return false;
+}
 function sdSortSystems() {
   var order = SD.SYSTEM_ORDER;
   var list = SD.systems.map(function (s, i) { return { s: s, i: i }; });
@@ -200,22 +209,27 @@ function sdSortSystems() {
     var pa = order[a.s.name] != null ? order[a.s.name] : 15, pb = order[b.s.name] != null ? order[b.s.name] : 15;
     return pa - pb || a.i - b.i;
   });
-  return list.map(function (o) { return o.s; });
+  SD.systems.length = 0;
+  for (var k = 0; k < list.length; k++) SD.systems.push(list[k].s);
+  sdSysCache.arr = SD.systems; sdSysCache.list = SD.systems.slice();
 }
 
 function sdSaveInterp(o) { o.px = o.x; o.py = o.y; o.pz = o.z; o.pangle = o.angle; }
+function sdSaveAll(w) {
+  if (!w) return;
+  if (w.player) sdSaveInterp(w.player);
+  var es = w.entities;
+  for (var i = 0; i < es.length; i++) sdSaveInterp(es[i]);
+}
 
 // One fixed simulation tick.
 SD.tick = function () {
   var w = SD.world;
-  if (SD._hitstopTicks > 0) { SD._hitstopTicks--; if (w) { if (w.player) sdSaveInterp(w.player); } return; }
-  if (w) {
-    if (w.player) sdSaveInterp(w.player);
-    var es = w.entities;
-    for (var i = 0; i < es.length; i++) sdSaveInterp(es[i]);
-  }
-  var sys = sdSortSystems();
-  for (var o = 0; o < sys.length; o++) if (SD.systems[o] !== sys[o]) { SD.systems.length = 0; Array.prototype.push.apply(SD.systems, sys); break; }
+  // Hit-stop: nothing moves, and prev = current so rendering does not oscillate with alpha.
+  if (SD._hitstopTicks > 0) { SD._hitstopTicks--; sdSaveAll(w); return; }
+  sdSaveAll(w);
+  if (sdSystemsChanged()) sdSortSystems();
+  var sys = sdSysCache.list;
   for (var j = 0; j < sys.length; j++) sys[j].tick(SD.TICK);
   SD.ticks++;
 };

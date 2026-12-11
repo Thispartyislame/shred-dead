@@ -22,6 +22,35 @@
     return false;
   }
   C.hard = hard;
+  // Closed doors and intact glass only block their thin panel across the cell centre (where it is drawn), so you
+  // can stand in a door recess and shots hit the panel itself. c.axis 'x': panel runs along x at y = cy+0.5.
+  var PANEL_T = 0.07;
+  C.PANEL_T = PANEL_T;
+  function panelClosed(c, seeGlass) {
+    if (!c || c.solid || !c.axis) return false;
+    if (c.door && c.mover && c.mover.open < 0.9) return true;
+    if (c.glass && !c.broken && !seeGlass) return true;
+    return false;
+  }
+  C.panelClosed = panelClosed;
+  function panelBox(c) {
+    var T2 = 2 * PANEL_T;
+    switch (c.flush) { // flush secret door: panel against the wall face on that side
+      case 'n': return [c.cx, c.cy, c.cx + 1, c.cy + T2];
+      case 's': return [c.cx, c.cy + 1 - T2, c.cx + 1, c.cy + 1];
+      case 'w': return [c.cx, c.cy, c.cx + T2, c.cy + 1];
+      case 'e': return [c.cx + 1 - T2, c.cy, c.cx + 1, c.cy + 1];
+    }
+    return c.axis === 'x' ? [c.cx, c.cy + 0.5 - PANEL_T, c.cx + 1, c.cy + 0.5 + PANEL_T]
+      : [c.cx + 0.5 - PANEL_T, c.cy, c.cx + 0.5 + PANEL_T, c.cy + 1];
+  }
+  C.panelBox = panelBox;
+  function circleRect(x, y, r, x0, y0, x1, y1) {
+    if (x > x0 && x < x1 && y > y0 && y < y1) return true;
+    var nx = x < x0 ? x0 : x > x1 ? x1 : x, ny = y < y0 ? y0 : y > y1 ? y1 : y;
+    var dx = x - nx, dy = y - ny;
+    return dx * dx + dy * dy < r * r - 1e-9;
+  }
   function ceilOf(c) { return c.sky ? SKY_CEIL : c.ch; }
   C.ceilOf = ceilOf;
 
@@ -35,8 +64,9 @@
     var best = -1e9, x0 = Math.floor(x - r), x1 = Math.floor(x + r), y0 = Math.floor(y - r), y1 = Math.floor(y + r);
     for (var cy = y0; cy <= y1; cy++) for (var cx = x0; cx <= x1; cx++) {
       var c = cellXY(cx, cy);
-      if (!c || hard(c)) continue;
+      if (!c || c.solid) continue;
       if (!circleBox(x, y, r, cx, cy)) continue;
+      if (panelClosed(c) && circleRect(x, y, r, panelBox(c)[0], panelBox(c)[1], panelBox(c)[2], panelBox(c)[3])) continue;
       if (c.fh > best) best = c.fh;
     }
     if (best === -1e9) best = C.floorAt(x, y);
@@ -50,15 +80,18 @@
     return dx * dx + dy * dy < r * r - 1e-9;
   }
 
-  // Does cell c block an entity whose feet are at z with the given height?
-  function blocksEnt(c, z, h) {
-    if (hard(c)) return true;
-    if (c.fh > z + STEP + 1e-6) return true;               // too high to step onto
+  // How does cell c block an entity whose feet are at z with the given height? 0 no, 1 whole cell, 2 panel only.
+  function blockKind(c, z, h) {
+    if (!c || c.solid) return 1;
+    if (c.fh > z + STEP + 1e-6) return 1;                  // too high to step onto
     var feet = Math.max(z, c.fh);
-    if (feet + h > ceilOf(c) + 1e-6) return true;          // would not fit under the ceiling
-    return false;
+    if (feet + h > ceilOf(c) + 1e-6) return 1;             // would not fit under the ceiling
+    if (panelClosed(c)) return 2;
+    return 0;
   }
+  function blocksEnt(c, z, h) { return blockKind(c, z, h) !== 0; }
   C.blocksEnt = blocksEnt;
+  function blockRect(c, kind, cx, cy) { return kind === 2 ? panelBox(c) : [cx, cy, cx + 1, cy + 1]; }
 
   // Push a circle out of all blocking cells around it. Returns true if it pushed.
   function resolve(ent, r, h, ox, oy) {
@@ -67,11 +100,12 @@
       var any = false;
       var x0 = Math.floor(ent.x - r), x1 = Math.floor(ent.x + r), y0 = Math.floor(ent.y - r), y1 = Math.floor(ent.y + r);
       for (var cy = y0; cy <= y1; cy++) for (var cx = x0; cx <= x1; cx++) {
-        var c = cellXY(cx, cy);
-        if (c && !blocksEnt(c, ent.z, h)) continue;
+        var c = cellXY(cx, cy), kind = blockKind(c, ent.z, h);
+        if (!kind) continue;
+        var b = blockRect(c, kind, cx, cy);
         var x = ent.x, y = ent.y;
-        var nx = x < cx ? cx : x > cx + 1 ? cx + 1 : x;
-        var ny = y < cy ? cy : y > cy + 1 ? cy + 1 : y;
+        var nx = x < b[0] ? b[0] : x > b[2] ? b[2] : x;
+        var ny = y < b[1] ? b[1] : y > b[3] ? b[3] : y;
         var dx = x - nx, dy = y - ny, d2 = dx * dx + dy * dy;
         if (d2 >= r * r) continue;
         if (d2 > 1e-12) {
@@ -79,8 +113,8 @@
           ent.x += dx * k; ent.y += dy * k;
         } else {
           // centre inside the box: push out along the axis we came from
-          var ex = ox < cx ? cx - r - 1e-5 : cx + 1 + r + 1e-5;
-          var ey = oy < cy ? cy - r - 1e-5 : cy + 1 + r + 1e-5;
+          var ex = ox < (b[0] + b[2]) / 2 ? b[0] - r - 1e-5 : b[2] + r + 1e-5;
+          var ey = oy < (b[1] + b[3]) / 2 ? b[1] - r - 1e-5 : b[3] + r + 1e-5;
           if (Math.abs(ex - x) < Math.abs(ey - y)) ent.x = ex; else ent.y = ey;
         }
         any = pushed = true;
@@ -111,8 +145,10 @@
   C.fits = function (x, y, z, r, h) {
     var x0 = Math.floor(x - r), x1 = Math.floor(x + r), y0 = Math.floor(y - r), y1 = Math.floor(y + r);
     for (var cy = y0; cy <= y1; cy++) for (var cx = x0; cx <= x1; cx++) {
-      var c = cellXY(cx, cy);
-      if ((!c || blocksEnt(c, z, h)) && circleBox(x, y, r, cx, cy)) return false;
+      var c = cellXY(cx, cy), kind = blockKind(c, z, h);
+      if (!kind) continue;
+      var b = blockRect(c, kind, cx, cy);
+      if (circleRect(x, y, r, b[0], b[1], b[2], b[3])) return false;
     }
     return true;
   };
@@ -131,29 +167,41 @@
     var t0 = 0, side = -1;
     for (var guard = 0; guard < 4096; guard++) {
       var t1 = Math.min(tmx, tmy, maxDist);
-      // inside cell c from t0 to t1: check floor / ceiling crossing
-      var fl = c.fh, ce = ceilOf(c);
-      if (dz < 0) {
-        var tf = (fl - z) / dz;
-        if (tf >= t0 - 1e-9 && tf <= t1) return hitAt(Math.max(tf, t0), cx, cy, 0, 0, 1, 'floor');
-      } else if (dz > 0) {
-        var tc = (ce - z) / dz;
-        if (tc >= t0 - 1e-9 && tc <= t1) return hitAt(Math.max(tc, t0), cx, cy, 0, 0, -1, 'ceil');
+      // inside cell c from t0 to t1: door/glass panel, then floor / ceiling crossing
+      var tp = Infinity, pnx = 0, pny = 0;
+      if (panelClosed(c, seeGlass)) {
+        var pb = panelBox(c);
+        if (c.axis === 'x' && dy !== 0) { tp = ((dy > 0 ? pb[1] : pb[3]) - y) / dy; pny = dy > 0 ? -1 : 1; }
+        else if (c.axis === 'y' && dx !== 0) { tp = ((dx > 0 ? pb[0] : pb[2]) - x) / dx; pnx = dx > 0 ? -1 : 1; }
+        if (!(tp >= t0 - 1e-6 && tp <= t1)) tp = Infinity; else tp = Math.max(tp, 0);
       }
+      var fl = c.fh, ce = ceilOf(c), tz = Infinity, nz = 0;
+      if (dz < 0) { tz = (fl - z) / dz; nz = 1; } else if (dz > 0) { tz = (ce - z) / dz; nz = -1; }
+      if (!(tz >= t0 - 1e-9 && tz <= t1)) tz = Infinity;
+      if (tp < Infinity && tp <= tz) {
+        var ph = hitAt(tp, cx, cy, pnx, pny, 0, 'wall');
+        if (c.glass) ph.glass = true;
+        ph.panel = true;
+        return ph;
+      }
+      if (tz < Infinity) return hitAt(Math.max(tz, t0), cx, cy, 0, 0, nz, nz > 0 ? 'floor' : 'ceil');
       if (t1 >= maxDist) return null;
       // advance to the next cell
       if (tmx < tmy) { cx += stepX; t0 = tmx; tmx += tdx; side = 0; } else { cy += stepY; t0 = tmy; tmy += tdy; side = 1; }
       var nc = cellXY(cx, cy);
       var nx = side === 0 ? -stepX : 0, ny = side === 1 ? -stepY : 0;
-      if (!nc || nc.solid || (nc.door && nc.mover && nc.mover.open < 0.9)) return hitAt(t0, cx, cy, nx, ny, 0, 'wall');
-      if (nc.glass && !nc.broken && !seeGlass) { var g = hitAt(t0, cx, cy, nx, ny, 0, 'wall'); g.glass = true; return g; }
+      if (!nc || nc.solid) return hitAt(t0, cx, cy, nx, ny, 0, 'wall');
+      // a closed door / glass cell is entered; its panel is tested on the next loop pass
+      if (!nc.axis && ((nc.door && nc.mover && nc.mover.open < 0.9) || (nc.glass && !nc.broken && !seeGlass))) {
+        var g = hitAt(t0, cx, cy, nx, ny, 0, 'wall'); if (nc.glass) g.glass = true; return g;
+      }
       var zz = z + dz * t0;
       if (zz < nc.fh || zz > ceilOf(nc)) return hitAt(t0, cx, cy, nx, ny, 0, 'wall');
       c = nc;
     }
     return null;
     function hitAt(t, hx, hy, nx, ny, nz, surf) {
-      return { dist: t, x: x + dx * t, y: y + dy * t, z: z + dz * t, cx: hx, cy: hy, nx: nx, ny: ny, nz: nz, surface: surf };
+      return { dist: t, x: x + dx * t, y: y + dy * t, z: z + dz * t, cx: hx, cy: hy, nx: nx, ny: ny, nz: nz, normal: [nx, ny, nz], surface: surf };
     }
   }
   C.gridRay = gridRay;
@@ -227,7 +275,11 @@
     for (var cy = y0; cy <= y1; cy++) for (var cx = x0; cx <= x1; cx++) {
       var c = cellXY(cx, cy);
       if (r > 0 && !circleBox(x, y, r, cx, cy) && !(cx === Math.floor(x) && cy === Math.floor(y))) continue;
-      if (!c || hard(c)) return { cx: cx, cy: cy, c: c };
+      if (!c || c.solid) return { cx: cx, cy: cy, c: c, wall: true };
+      if (panelClosed(c)) {
+        var b = panelBox(c);
+        if (circleRect(x, y, r, b[0], b[1], b[2], b[3])) return { cx: cx, cy: cy, c: c, wall: true };
+      }
       if (z - r < c.fh || z + r > ceilOf(c)) return { cx: cx, cy: cy, c: c };
     }
     return null;
@@ -271,7 +323,7 @@
     var res = { dist: wallT, x: hx, y: hy, z: hz, entity: null, cx: wb.cx, cy: wb.cy };
     if (wb.c && wb.c.glass && !wb.c.broken) res.glass = true;
     var hc = wb.c;
-    if (hc && !hard(hc) && wb.cx === Math.floor(hx) && wb.cy === Math.floor(hy)) res.surface = hz < (hc.fh + Math.min(ceilOf(hc), hc.fh + 4)) / 2 ? 'floor' : 'ceil';
+    if (hc && !wb.wall && wb.cx === Math.floor(hx) && wb.cy === Math.floor(hy)) res.surface = hz < (hc.fh + Math.min(ceilOf(hc), hc.fh + 4)) / 2 ? 'floor' : 'ceil';
     else res.surface = 'wall';
     return res;
   };

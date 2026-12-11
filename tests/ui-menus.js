@@ -74,6 +74,14 @@ module.exports = async function () {
     check(await screen(page) === 'options', 'pause -> options failed');
     await page.keyboard.press('Escape');
     check(await screen(page) === 'pause', 'Esc from options should return to pause');
+    // a rebound pause key closes the pause menu too (Esc always works)
+    await page.evaluate(() => { SD.settings.keys.pause = ['KeyO']; });
+    await page.waitForTimeout(300);
+    await page.keyboard.press('KeyO');
+    check(await page.evaluate(() => !SD.paused && !SD.ui.menu.screen), 'rebound pause key did not close pause');
+    await page.keyboard.press('KeyO');
+    check(await page.evaluate(() => SD.paused && SD.ui.menu.screen === 'pause'), 'rebound pause key did not open pause');
+    await page.evaluate(() => { SD.settings.keys.pause = ['Escape', 'KeyP']; });
     await clickText(page, 'QUIT TO TITLE');
     check(await page.evaluate(() => SD.ui.menu.screen === 'title' && SD.game.state === 'title' && !SD.paused), 'quit to title failed');
 
@@ -81,16 +89,30 @@ module.exports = async function () {
     await clickText(page, 'PLAY');
     await page.evaluate(() => { SD.world.player.stamina = 0; SD.world.player.dead = true; SD.game.state = 'dead'; SD.emit('player_dead', {}); });
     await page.waitForFunction(() => SD.ui.menu.screen === 'death');
+    // input is ignored for the first second (a held fire button must not skip the screen)
+    await page.mouse.click(40, 40);
+    await page.keyboard.press('Enter');
+    check(await page.evaluate(() => SD.ui.menu.screen === 'death'), 'death screen accepted input immediately');
+    await page.waitForTimeout(1100);
     await snap(page, 'death');
     await page.mouse.click(40, 40);
     check(await page.evaluate(() => SD.game.state === 'playing' && !SD.ui.menu.screen && SD.world.player.stamina > 0), 'click on death screen did not restart');
+    // a press that started before the screen was ready does not count (mouse held down through death)
+    await page.mouse.move(60, 60); await page.mouse.down();
+    await page.evaluate(() => { SD.world.player.dead = true; SD.game.state = 'dead'; SD.emit('player_dead', {}); });
+    await page.waitForFunction(() => SD.ui.menu.screen === 'death');
+    await page.waitForTimeout(1100);
+    await page.mouse.up();
+    check(await page.evaluate(() => SD.ui.menu.screen === 'death'), 'stale mouse press restarted from the death screen');
+    await page.mouse.click(60, 60);
+    check(await page.evaluate(() => SD.game.state === 'playing' && !SD.ui.menu.screen), 'fresh click after the guard did not restart');
 
     // Level end: stats shown; keyboard Enter on PLAY AGAIN restarts.
     await page.evaluate(() => { SD.game.state = 'end'; SD.emit('level_end', { stats: { kills: 42, totalKills: 50, secrets: 2, totalSecrets: 3, time: 754.2, bestCombo: 7, hypePeak: 100 } }); });
     await page.waitForFunction(() => SD.ui.menu.screen === 'end');
     const txt = await page.evaluate(() => document.getElementById('ui').textContent);
     ['42 / 50', '2 / 3', '12:34', 'X7', '100%'].forEach(s => check(txt.indexOf(s) >= 0, 'end screen missing ' + s));
-    await page.waitForTimeout(900);
+    await page.waitForTimeout(1100);
     await snap(page, 'end');
     await page.keyboard.press('Enter');
     check(await page.evaluate(() => SD.game.state === 'playing' && !SD.ui.menu.screen), 'Enter on PLAY AGAIN did not restart');

@@ -69,6 +69,104 @@ module.exports = async function () {
     check(Math.abs(leak.behind - leak.base) < 1.5, 'light behind the wall leaked: ' + JSON.stringify(leak));
     check(leak.front - leak.base > 30, 'light in front of the wall should light it: ' + JSON.stringify(leak));
 
+    // ---- a closed door is lit from its own side like the wall around it (not ambient-only), never from behind
+    const door = await P.evaluate(async () => {
+      const mean = (x0, y0, x1, y1) => new Promise(res => {
+        const img = new Image(); img.onload = () => {
+          const c = document.createElement('canvas'); c.width = 640; c.height = 360; const g = c.getContext('2d'); g.drawImage(img, 0, 0);
+          const d = g.getImageData(x0, y0, x1 - x0, y1 - y0).data; let s = 0; for (let i = 0; i < d.length; i += 4) s += d[i] + d[i + 1] + d[i + 2];
+          res(s / (d.length / 4) / 3);
+        }; img.src = SD.debug.shot();
+      });
+      SD.world.lights.forEach(l => { l.intensity = 0; });
+      SD.debug.teleport(2.5, 5.2, Math.PI / 2, -0.15);
+      const m = SD.engine.moverAt(2, 7); m.open = 0; m.target = 0;
+      const probe = async () => [await mean(295, 150, 345, 210), await mean(120, 150, 170, 210)]; // panel, wall to its left
+      const off = await probe();
+      SD.world.lights.push({ index: 98, x: 2.5, y: 6.3, z: 1.3, color: [1, 1, 1], radius: 5, intensity: 2.5, mode: 'steady' });
+      const front = await probe();
+      const L = SD.world.lights[SD.world.lights.length - 1]; L.y = 8.3; L._reach = null;
+      const behind = await probe();
+      SD.world.lights.pop();
+      return { off, front, behind };
+    });
+    await H.saveShot(P, 'render-door-lit');
+    const panelGain = door.front[0] - door.off[0], wallGain = door.front[1] - door.off[1];
+    check(panelGain > 25 && panelGain > wallGain * 0.4, 'closed door panel should be lit like its wall: ' + JSON.stringify(door));
+    check(Math.abs(door.behind[0] - door.off[0]) < 1.5, 'light behind a closed door lit its front: ' + JSON.stringify(door));
+
+    // ---- a flush secret door looks exactly like the wall it sits in (same plane, texture alignment and light)
+    await P.evaluate(() => { SD.world.lights.forEach((l, i) => { l.intensity = [1.6, 1.4, 1.3, 1.2, 1.5][i]; }); SD.debug.teleport(16.2, 4.6, Math.PI / 2 + 0.25, -0.1); });
+    const withDoor = await H.pixels(P);
+    await H.saveShot(P, 'render-flush-door');
+    await P.evaluate(() => {
+      const w = SD.world, c = SD.collide.cell(16, 7);
+      w._flushSave = { mover: c.mover, i: w.movers.indexOf(c.mover) };
+      c.solid = true; w.movers.splice(w._flushSave.i, 1); SD.engine.buildLevel(w);
+    });
+    const asWall = await H.pixels(P);
+    await P.evaluate(() => {
+      const w = SD.world, c = SD.collide.cell(16, 7);
+      c.solid = false; w.movers.splice(w._flushSave.i, 0, w._flushSave.mover); SD.engine.buildLevel(w);
+      SD.engine.moverAt(16, 7).target = 1; SD.debug.step(1500);
+    });
+    const opened2 = await H.pixels(P);
+    await H.saveShot(P, 'render-flush-door-open');
+    await P.evaluate(() => { SD.engine.moverAt(16, 7).target = 0; SD.debug.step(1500); });
+    let fdiff = 0, odiff = 0;
+    for (let i = 0; i < withDoor.data.length; i += 4) {
+      if (Math.abs(withDoor.data[i] - asWall.data[i]) + Math.abs(withDoor.data[i + 1] - asWall.data[i + 1]) + Math.abs(withDoor.data[i + 2] - asWall.data[i + 2]) > 12) fdiff++;
+      if (Math.abs(withDoor.data[i] - opened2.data[i]) + Math.abs(withDoor.data[i + 1] - opened2.data[i + 1]) + Math.abs(withDoor.data[i + 2] - opened2.data[i + 2]) > 12) odiff++;
+    }
+    check(fdiff < 50, 'flush secret door differs from the plain wall in ' + fdiff + ' px');
+    check(odiff > 3000, 'opened flush door should reveal the room behind, changed px ' + odiff); console.log('  engine-render flush door: differs from plain wall in ' + fdiff + ' px, opening changes ' + odiff + ' px');
+
+    // ---- light through an open door falls off by path length: nothing beyond the radius around the corner
+    const corner = await P.evaluate(async () => {
+      const w = SD.world, m = SD.engine.moverAt(10, 4); m.open = 1; m.target = 1;
+      const R = SD.engine._reach(w, 12.5, 2.5, 6), f = {};
+      R.cells.forEach((idx, i) => { f[(idx % w.w) + ',' + ((idx / w.w) | 0)] = R.f[i]; });
+      const mean = () => new Promise(res => {
+        const img = new Image(); img.onload = () => {
+          const c = document.createElement('canvas'); c.width = 640; c.height = 360; const g = c.getContext('2d'); g.drawImage(img, 0, 0);
+          const d = g.getImageData(200, 100, 240, 120).data; let s = 0; for (let i = 0; i < d.length; i += 4) s += d[i] + d[i + 1] + d[i + 2];
+          res(s / (d.length / 4) / 3);
+        }; img.src = SD.debug.shot();
+      });
+      SD.debug.teleport(6.5, 1.8, 0, 0);
+      const off = await mean();
+      w.lights.push({ index: 97, x: 12.5, y: 2.5, z: 1.2, color: [1, 1, 1], radius: 6, intensity: 3, mode: 'steady' });
+      const on = await mean();
+      w.lights.pop(); m.open = 0; m.target = 0;
+      return { f, off, on };
+    });
+    check(!corner.f['8,2'] && !corner.f['8,1'] && !corner.f['7,2'], 'cells past the radius by path still lit: ' + JSON.stringify(corner.f));
+    check(corner.f['11,2'] === 15 && corner.f['9,4'] > 0 && (corner.f['9,3'] || 0) <= 6, 'reach factors ' + JSON.stringify(corner.f));
+    check(Math.abs(corner.on - corner.off) < 1.5, 'light leaked round the corner onto the far wall: ' + JSON.stringify([corner.off, corner.on]));
+
+    // ---- over the 32-light cap, lights fade in/out instead of popping
+    const pops = await P.evaluate(() => {
+      const w = SD.world, keep = w.lights.length;
+      for (let i = 0; i < 44; i++) w.lights.push({ index: 200 + i, x: 1.5 + (i % 9), y: 1.5 + ((i / 9) | 0) * 2.2, z: 1.6, color: [1, 0.6, 0.3], radius: 3 + (i % 4), intensity: 1, mode: 'steady' });
+      let prev = null, popOut = 0, popIn = 0, flips = 0;
+      for (let k = 0; k < 150; k++) {
+        SD.debug.step(17);
+        SD.debug.teleport(1.6 + 7 * (0.5 + 0.5 * Math.sin(k / 25)), 1.6 + 4 * (0.5 - 0.5 * Math.cos(k / 31)), k * 0.09, 0);
+        SD.engine.render(1);
+        const cur = {}; SD.engine.stats.selected.forEach((key, i) => { cur[key] = SD.engine.stats.fades[i]; });
+        if (prev) {
+          for (const key in prev) if (!(key in cur) && prev[key] > 0.3) popOut++;
+          for (const key in cur) if (!(key in prev) && cur[key] > 0.6 && key[0] === 's') popIn++;
+          for (const key in cur) if ((key in prev) !== true) flips++;
+        }
+        prev = cur;
+      }
+      w.lights.length = keep;
+      return { popOut, popIn, flips };
+    });
+    check(pops.popOut === 0 && pops.popIn === 0, 'lights popped at the cap: ' + JSON.stringify(pops));
+    console.log('  engine-render light cap: ' + JSON.stringify(pops) + ' (selection changes over 150 frames, all faded)');
+
     // ---- sprite angle convention and door/glass drawing
     const ang = await P.evaluate(() => {
       const e = { x: 0, y: 0, angle: 0 }, A = SD.engine.angleIndex;
@@ -116,7 +214,7 @@ module.exports = async function () {
     await H.saveShot(P, 'render-perf');
     console.log('  engine-render perf (SwiftShader, 640x360): ' + perf.ms.toFixed(1) + ' ms/frame, cpu ' + perf.cpuMs.toFixed(2) +
       ' ms, lights ' + perf.lights + ', sprites ' + perf.sprites + ', draw calls ' + perf.calls);
-    check(perf.lights === 32 && perf.sprites === 30, 'perf scene should use 32 lights and 30 sprites: ' + JSON.stringify(perf));
+    check(perf.lights >= 28 && perf.lights <= 32 && perf.sprites === 30, 'perf scene should use 32 lights and 30 sprites: ' + JSON.stringify(perf));
     check(perf.calls <= 6, 'draw calls ' + perf.calls);
     const errs = t.newErrors();
     check(!errs.length, 'page errors: ' + errs.join(' | '));

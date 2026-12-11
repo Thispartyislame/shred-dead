@@ -44,28 +44,30 @@ SD.WEAPONS = {
       splash: 1.0, splashDamage: 10, knockback: 2.5, spread: 0, kick: 0.12, intensity: 0.6,
       light: { color: [1.0, 0.55, 0.15], radius: 3, intensity: 1.3 }
     },
-    bash: { damage: 32, range: 1.3, arc: 1.1, cooldown: 0.5, knockback: 6 }
+    // bash: ~40 dps (shot ~57 + splash) but double damage on enemies below 35% hp: the Smash finisher
+    bash: { damage: 22, range: 1.3, arc: 1.1, cooldown: 0.55, knockback: 6, finisher: { below: 0.35, mul: 2 } }
   },
   twang_gun: {
     id: 'twang_gun', slot: 2, name: 'Twang Gun', instrument: 'banjo',
-    cost: 0.5, cooldown: 0.09,                       // 1 mojo per 2 shots
+    cost: 0.25, cooldown: 0.085,                     // 4 shots per mojo: ~82 dps, 28 damage per mojo
     power: {
-      kind: 'bolt', projectile: 'note_pellet', count: 1, speed: 26, damage: 7, radius: 0.08, life: 1.2,
-      splash: 0, splashDamage: 0, knockback: 0.8, spread: 0.045, kick: 0.04, intensity: 0.3,
+      kind: 'bolt', projectile: 'note_pellet', count: 1, speed: 28, damage: 7, radius: 0.1, life: 0.55, // ~15 units
+      splash: 0, splashDamage: 0, knockback: 0.6, kick: 0.04, intensity: 0.3,
+      spread: 0.008, spreadMax: 0.05, spreadGrow: 0.006, spreadRecover: 0.15, // bloom per shot, recovers per s idle
       light: { color: [0.6, 1.0, 0.4], radius: 1.5, intensity: 0.6 }
     },
-    bash: { damage: 25, range: 1.25, arc: 1.1, cooldown: 0.4, knockback: 4 }
+    bash: { damage: 18, range: 1.25, arc: 1.1, cooldown: 0.45, knockback: 4, finisher: { below: 0.35, mul: 2 } }
   },
   low_end: {
     id: 'low_end', slot: 3, name: 'Low End', instrument: 'bass',
-    cost: 5, cooldown: 0.9,
+    cost: 4, cooldown: 0.8,                          // 1v1 ~62 dps; every enemy in the wave takes the full hit
     power: {
-      kind: 'wave', projectile: 'bass_wave', count: 1, speed: 10, damage: 45, radius: 0.35, endRadius: 1.3,
-      life: 0.8, pierce: true,  // short range (~8 units): a close-quarters cannon
-      splash: 0, splashDamage: 0, knockback: 9, spread: 0, kick: 0.6, intensity: 1.0,
+      kind: 'wave', projectile: 'bass_wave', count: 1, speed: 11, damage: 50, radius: 0.4, endRadius: 1.5,
+      life: 0.87, pierce: true,  // range ~9.5 units: the crowd cannon
+      splash: 0, splashDamage: 0, knockback: 5, spread: 0, kick: 0.6, intensity: 1.0,
       light: { color: [0.6, 0.25, 1.0], radius: 3.5, intensity: 1.5 }
     },
-    bash: { damage: 40, range: 1.4, arc: 1.2, cooldown: 0.7, knockback: 10 }
+    bash: { damage: 30, range: 1.4, arc: 1.2, cooldown: 0.75, knockback: 10, finisher: { below: 0.35, mul: 2 } }
   }
 };
 
@@ -91,8 +93,8 @@ SD.ENEMIES = {
   blues: {
     name: 'Blues Ghoul', hp: 60, speed: 1.2, radius: 0.3, height: 0.95, mass: 1.2,
     painChance: 0.5, painTime: 0.35, sight: 16, hear: 10, fov: 2.0, keepAway: 4,
-    attacks: [{ kind: 'homing', min: 2, max: 12, windup: 0.6, projectile: 'enemy_bent_note', speed: 5, turn: 1.6,
-      damage: 14, radius: 0.15, life: 5, recover: 0.6, cooldown: [2.4, 3.4],
+    attacks: [{ kind: 'homing', min: 2, max: 12, windup: 0.6, projectile: 'enemy_bent_note', speed: 5, turn: 1.3,
+      damage: 11, radius: 0.15, life: 4, recover: 0.6, cooldown: [2.8, 3.8],
       light: { color: [0.25, 0.45, 1.0], radius: 2, intensity: 1.0 } }],
     deathFx: 'fx_glitter'
   },
@@ -107,15 +109,20 @@ SD.ENEMIES = {
     deathFx: 'fx_picks'
   },
   lefty: {
-    name: 'The Burning Lefty', hp: 1200, speed: 2.0, radius: 0.45, height: 1.3, mass: 6, boss: true,
-    painChance: 0.08, painTime: 0.25, sight: 30, hear: 30, fov: 6.3, keepAway: 4,
+    // A dodge-and-hit fight: each flame volley is a fan aimed at you with gaps (spacing * distance) wide enough to
+    // sidestep into; one quick strafe after the wind-up dodges it. Phase 3 adds a second volley offset by half a gap.
+    name: 'The Burning Lefty', hp: 1100, speed: 2.0, radius: 0.45, height: 1.3, mass: 6, boss: true,
+    painChance: 0.3, painTime: 0.25, painCooldown: 5, sight: 30, hear: 30, fov: 6.3, keepAway: 4,
+    // Arena leash: he only walks on cells connected to his spawn cell through open (non-door) cells with a ceiling at
+    // least this high, i.e. the stage, dance floor and bar room of the gig, never the low backstage hall or side rooms.
+    arena: { minCeil: 3 },
     phases: [0.66, 0.33],                // hp fractions where phase 2 and 3 start
-    phase3: { speedMul: 1.4, cooldownMul: 0.6, waves: 2 },
+    phase3: { speedMul: 1.3, cooldownMul: 0.75, waves: 2, extraFlames: 2 },
     attacks: [
-      { kind: 'summon', min: 0, max: 30, phase: 2, windup: 1.0, count: [2, 3], types: ['shredder', 'grunge'], maxAlive: 6,
-        recover: 0.6, cooldown: [8, 10] },
-      { kind: 'flame', min: 0, max: 30, windup: 0.7, count: 5, fan: 0.6, waves: 1, gap: 0.35, projectile: 'enemy_flame',
-        speed: 7, damage: 12, radius: 0.2, life: 3, recover: 0.6, cooldown: [2.0, 2.6],
+      { kind: 'summon', min: 0, max: 30, phase: 2, windup: 1.0, count: [2, 2], types: ['shredder', 'grunge'], maxAlive: 4,
+        recover: 0.6, cooldown: [9, 11] },
+      { kind: 'flame', min: 0, max: 30, windup: 0.8, count: 3, spacing: 0.5, waves: 1, gap: 0.6, projectile: 'enemy_flame',
+        speed: 6, damage: 15, radius: 0.18, life: 4, recover: 0.6, cooldown: [1.7, 2.2],
         light: { color: [1.0, 0.45, 0.1], radius: 2.5, intensity: 1.2 } }
     ],
     deathFx: 'fx_glitter'
@@ -127,8 +134,12 @@ SD.ENEMY_CFG = {
   losEvery: 0.2,       // seconds between sight checks per enemy
   separation: 1.0,     // push strength between overlapping enemies
   friction: 14,        // knockback decay (units/s^2)
-  deathFxCount: 10
+  deathFxCount: 10,
+  painCooldown: 0.8    // min seconds between pain flinches (per enemy, unless the enemy sets its own)
 };
+// Waves: spawn groups of one wave start one after another (not all at once), and at most maxAlive wave enemies
+// are on the floor at a time (the rest wait at the doors).
+SD.WAVE_CFG = { groupStagger: 3, maxAlive: 7 };
 
 // Pickups (C6 amounts).
 SD.PICKUPS = {
@@ -146,8 +157,9 @@ SD.PICKUPS = {
 SD.PROPS = {
   amp_stack: { radius: 0.4, solid: true }, drum_kit: { radius: 0.55, solid: true }, mic_stand: { radius: 0.12, solid: false },
   bar_stool: { radius: 0.2, solid: true }, table: { radius: 0.42, solid: true }, disco_ball: { radius: 0.3, solid: false },
-  toilet: { radius: 0.28, solid: true }, neon_sign: { radius: 0.2, solid: false }, speaker: { radius: 0.38, solid: true },
-  van: { radius: 0.9, solid: true }, crate: { radius: 0.4, solid: true }, trash_can: { radius: 0.28, solid: true }
+  toilet: { radius: 0.2, solid: false }, neon_sign: { radius: 0.2, solid: false }, speaker: { radius: 0.38, solid: true },
+  van: { radius: 0.9, solid: true }, crate: { radius: 0.4, solid: true }, trash_can: { radius: 0.28, solid: true },
+  coat_rack: { radius: 0.3, solid: true }, mixing_desk: { radius: 0.4, solid: true }
 };
 SD.NPCS = {
   drummer: { radius: 0.4, anim: 'play' },

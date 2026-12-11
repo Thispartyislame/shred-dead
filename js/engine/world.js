@@ -55,7 +55,9 @@
       if (c.door) {
         var d = c.door === true ? {} : c.door;
         c.mover = { id: 'door_' + c.cx + '_' + c.cy, kind: 'door', cx: c.cx, cy: c.cy, key: d.key, open: 0, target: 0, speed: d.speed || 1.5 };
-        c.axis = panelAxis(world, c);
+        // flush: 'n'|'s'|'e'|'w' = panel sits flush with the wall face on that side (secret doors)
+        c.flush = /^[nsew]$/.test(d.flush) ? d.flush : null;
+        c.axis = c.flush ? (c.flush === 'n' || c.flush === 's' ? 'x' : 'y') : panelAxis(world, c);
         world.movers.push(c.mover);
       } else if (c.lift) {
         var lo = c.lift.low != null ? c.lift.low : c.fh, hi = c.lift.high != null ? c.lift.high : lo + 1;

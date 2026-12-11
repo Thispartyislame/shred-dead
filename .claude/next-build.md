@@ -1,6 +1,6 @@
 # Next /build: Level 1 vertical slice — "The Gig"
 
-Status: **not started.**
+Status: **built 2026-12-11** (see CLAUDE.md "Build history"). Next: a human playtest, then build 2.
 
 ## What the user asked for (their words, lightly tidied)
 
