@@ -1,6 +1,19 @@
 // Test helpers: open the game in Chromium with software WebGL and collect page errors.
 const path = require('path');
-const { chromium } = require('playwright');
+const fs = require('fs');
+
+// Use the repo's Playwright if its browser is installed; otherwise any other Playwright on NODE_PATH
+// or the global npm folder whose browser is (cloud sessions ship a fixed browser build).
+function loadPlaywright() {
+  const dirs = (process.env.NODE_PATH || '').split(path.delimiter).filter(Boolean);
+  try { dirs.push(require('child_process').execSync('npm root -g', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim()); } catch (e) { /* no npm */ }
+  const cands = ['playwright'].concat(dirs.map(d => path.join(d, 'playwright')));
+  for (const c of cands) {
+    try { const pw = require(c); if (fs.existsSync(pw.chromium.executablePath())) return pw; } catch (e) { /* try next */ }
+  }
+  return require('playwright');
+}
+const { chromium } = loadPlaywright();
 const ROOT = path.resolve(__dirname, '..');
 
 async function open(opts = {}) {
@@ -19,4 +32,4 @@ async function open(opts = {}) {
 
 function check(cond, msg) { if (!cond) throw new Error(msg); }
 
-module.exports = { open, check, ROOT };
+module.exports = { open, check, ROOT, loadPlaywright };

@@ -2,6 +2,12 @@
   "name": "shred-dead",
   "private": true,
   "description": "Goofy stringed-instrument FPS in the style of Rise of the Triad",
-  "scripts": { "test": "node tests/run-all.js", "pack": "node tools/pack-assets.js" },
-  "devDependencies": { "playwright": "^1.47.0" }
+  "scripts": {
+    "test": "node tests/run-all.js",
+    "pack": "node tools/pack-assets.js"
+  },
+  "devDependencies": {
+    "playwright": "^1.47.0",
+    "pngjs": "^7.0.0"
+  }
 }

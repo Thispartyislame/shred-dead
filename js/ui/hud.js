@@ -1,0 +1,333 @@
+// HUD on the #hud canvas (640x360, pixel-crisp): view-model instrument, status bar, crosshair, damage
+// direction, toasts, wave banner, boss bar. Drawn every frame (SD.onFrame). Missing art -> simple shapes.
+var SD = window.SD || {};
+SD.ui = SD.ui || {};
+(function (U) {
+  var W = 640, H = 360, BAR_H = 34, BAR_Y = H - BAR_H;
+  var F = function () { return U.font; };
+  var hud = U.hud = { canvas: null, ctx: null, atlas: null, atlasOk: false };
+  var st = {
+    shown: null, fireT: -9, bashT: -9, switchT: -9, switchTo: null, bobPhase: 0, bobAmp: 0, lastX: null, lastY: null,
+    hurtT: -9, hurts: [], toasts: [], pickups: [], banner: null, bossOn: false, bossMax: 0, lastFrameT: 0
+  };
+  hud.state = st;
+
+  function now() { return (SD.world && typeof SD.world.time === 'number') ? SD.world.time : 0; }
+  function player() { return SD.world && SD.world.player; }
+  function region(name) { var a = SD.ASSETS && SD.ASSETS.hud; return hud.atlasOk && a && a.regions ? a.regions[name] : null; }
+  function blit(g, name, x, y, w, h, flip) {
+    var r = region(name); if (!r) return false;
+    w = w || r.w; h = h || r.h;
+    if (flip) { g.save(); g.translate(Math.round(x + w), Math.round(y)); g.scale(-1, 1); g.drawImage(hud.atlas, r.x, r.y, r.w, r.h, 0, 0, w, h); g.restore(); }
+    else g.drawImage(hud.atlas, r.x, r.y, r.w, r.h, Math.round(x), Math.round(y), w, h);
+    return true;
+  }
+
+  hud.init = function (canvas) {
+    hud.canvas = canvas;
+    if (!canvas) return;
+    canvas.width = W; canvas.height = H;
+    hud.ctx = canvas.getContext('2d');
+    hud.ctx.imageSmoothingEnabled = false;
+    var a = SD.ASSETS && SD.ASSETS.hud;
+    if (a && a.image) {
+      var img = new Image();
+      img.onload = function () { hud.atlas = img; hud.atlasOk = true; };
+      img.onerror = function () { hud.atlasOk = false; };
+      img.src = a.image;
+      hud.atlasReady = img.decode ? img.decode().then(function () { hud.atlas = img; hud.atlasOk = true; }, function () {}) : Promise.resolve();
+    } else hud.atlasReady = Promise.resolve();
+    wire();
+  };
+
+  // ---- Events -------------------------------------------------------------------------------------------
+  function toast(text, opts) {
+    opts = opts || {};
+    st.toasts.push({ text: String(text), t: now(), life: opts.life || 3.5, color: opts.color || '#fff' });
+    if (st.toasts.length > 3) st.toasts.shift();
+  }
+  hud.toast = toast;
+  var PICK_TEXT = { nachos: ['STAMINA', '#ff6a5a'], energy_drink: ['MOJO', '#5ae0ff'], picks: ['MOJO', '#5ae0ff'],
+    leather_jacket: ['LEATHER', '#d9a066'], key_pass: ['BACKSTAGE PASS!', '#ffe14d'], power_encore: ['ENCORE!', '#ff4dd2'],
+    weapon_twang_gun: ['TWANG GUN!', '#9dff6a'], weapon_low_end: ['LOW END!', '#9dff6a'] };
+  function wire() {
+    if (!SD.on) return;
+    SD.on('shot', function () { st.fireT = now(); });
+    SD.on('bash', function () { st.bashT = now(); });
+    SD.on('weapon_switch', function (e) {
+      if (!e || !e.weapon) return;
+      if (!st.shown) { st.shown = e.weapon; return; }
+      if (e.weapon === st.shown && st.switchTo == null) return;
+      st.switchTo = e.weapon; st.switchT = now();
+    });
+    SD.on('player_hurt', function (e) { st.hurtT = now(); st.hurts.push({ a: e && e.fromAngle, t: now() }); if (st.hurts.length > 6) st.hurts.shift(); });
+    SD.on('pickup', function (e) {
+      if (!e) return;
+      var p = PICK_TEXT[e.type] || [String(e.type || '').replace(/_/g, ' ').toUpperCase(), '#fff'];
+      var amt = typeof e.amount === 'number' && e.amount > 1 && /STAMINA|MOJO|LEATHER/.test(p[0]) ? '+' + Math.round(e.amount) + ' ' : '';
+      st.pickups.push({ text: amt + p[0], color: p[1], t: now() });
+      if (st.pickups.length > 4) st.pickups.shift();
+    });
+    SD.on('say', function (e) { if (e && e.text) toast(e.text); });
+    SD.on('wave_start', function (e) { st.banner = { text: 'WAVE ' + ((e && e.index != null ? e.index : 0) + 1) + '/' + ((e && e.total) || '?'), sub: 'HERE THEY COME!', t: now(), color: '#ff4dd2' }; });
+    SD.on('wave_clear', function (e) { st.banner = { text: 'WAVE CLEARED!', t: now(), color: '#9dff6a' }; });
+    SD.on('secret', function (e) {
+      var tot = SD.game && SD.game.stats && SD.game.stats.totalSecrets;
+      toast('SECRET FOUND! ' + ((e && e.count) || '') + (tot ? '/' + tot : ''), { color: '#ffe14d' });
+    });
+    SD.on('boss_phase', function () { st.bossOn = true; });
+    SD.on('powerup', function (e) { if (e && e.type === 'encore' && e.on) st.banner = { text: 'ENCORE!', sub: 'THE CROWD GOES WILD', t: now(), color: '#ffe14d' }; });
+    SD.on('level_start', function () {
+      st.toasts = []; st.pickups = []; st.hurts = []; st.banner = null; st.bossOn = false; st.bossMax = 0;
+      st.fireT = st.bashT = st.switchT = st.hurtT = -9; st.switchTo = null; st.shown = null; st.lastX = null;
+    });
+  }
+
+  // ---- Drawing --------------------------------------------------------------------------------------------
+  hud.visible = function () {
+    var s = SD.game && SD.game.state;
+    return !!(player() && (s === 'playing' || s === 'paused' || s === 'dead'));
+  };
+  hud.draw = function (alpha, realDt) {
+    var g = hud.ctx; if (!g) return;
+    g.clearRect(0, 0, W, H);
+    if (!hud.visible()) return;
+    var p = player(), t = now();
+    if (!st.shown) st.shown = p.weapon;
+    if (st.switchTo == null && p.weapon && p.weapon !== st.shown) { st.switchTo = p.weapon; st.switchT = t; }
+    updateBob(p, alpha, realDt);
+    if (!p.dead) { drawWeapon(g, p, t); drawCrosshair(g, p); }
+    drawHurt(g, p, t);
+    if ((p.powerups && p.powerups.encore) > 0) drawEncoreFrame(g, t);
+    hud.rects = [];
+    drawBar(g, p, t);
+    drawBoss(g, t);
+    var ty = drawToasts(g, t);
+    drawBanner(g, t, ty);
+    drawPickups(g, t);
+  };
+
+  function updateBob(p, alpha, realDt) {
+    var x = p.px != null ? p.px + (p.x - p.px) * (alpha == null ? 1 : alpha) : p.x;
+    var y = p.py != null ? p.py + (p.y - p.py) * (alpha == null ? 1 : alpha) : p.y;
+    // speed from the last tick (units/s), so it works under SD.debug.step too
+    var sp = (p.px != null) ? Math.hypot(p.x - p.px, p.y - p.py) * 60 : 0;
+    var target = (p.onGround === false) ? 0 : Math.min(1, sp / 4);
+    st.bobAmp += (target - st.bobAmp) * 0.2;
+    st.bobPhase += sp * (1 / 60) * 3.2;
+    st.lastX = x; st.lastY = y;
+  }
+
+  function weaponFrame(p, t) { // -> {state, frame, dy}
+    var dy = 0, state = 'idle', frame = 0;
+    var sw = st.switchTo != null ? (t - st.switchT) : 99;
+    if (sw < 0) { st.switchT = t; sw = 0; }
+    if (st.switchTo != null) {
+      if (sw < 0.15) dy = sw / 0.15 * 140;
+      else { st.shown = st.switchTo; st.switchTo = null; st.switchT = t - 0.15; dy = 140; }
+    } else if (t - st.switchT < 0.3) dy = Math.max(0, (1 - (t - st.switchT - 0.15) / 0.15)) * 140;
+    var bt = t - st.bashT, ft = t - st.fireT;
+    if (bt >= 0 && bt < 0.32) { state = 'bash'; frame = Math.min(3, Math.floor(bt / 0.08)); }
+    else if (ft >= 0 && ft < 0.15) { state = 'fire'; frame = Math.min(2, Math.floor(ft / 0.05)); dy -= frame === 0 ? -4 : 0; }
+    return { state: state, frame: frame, dy: dy };
+  }
+
+  function drawWeapon(g, p, t) {
+    var wf = weaponFrame(p, t), id = st.shown || p.weapon || 'old_faithful';
+    var bx = Math.sin(st.bobPhase) * 7 * st.bobAmp, by = Math.abs(Math.cos(st.bobPhase)) * 6 * st.bobAmp;
+    var name = 'weapons/' + id + '_' + wf.state + '_' + wf.frame;
+    var r = region(name) || region('weapons/' + id + '_idle_0');
+    var flash = wf.state === 'fire' && wf.frame < 2;
+    if (r) {
+      var sc = r.h <= 100 ? 2 : 1;                 // tiny sprites get doubled, big ones drawn 1:1
+      var w = r.w * sc, h = r.h * sc;
+      var x = W / 2 - w / 2 + bx + 40 * 0, y = BAR_Y + 8 - h + by + wf.dy;
+      if (flash) drawMuzzle(g, W / 2 + bx, y + 4, id);
+      blit(g, region(name) ? name : 'weapons/' + id + '_idle_0', x, y, w, h);
+    } else {
+      fallbackWeapon(g, id, wf, bx, by, flash);
+    }
+  }
+  var WCOL = { old_faithful: ['#b33', '#f5d0a0'], twang_gun: ['#d8c79a', '#7a4a20'], low_end: ['#2b4fbf', '#e0e0e0'] };
+  function fallbackWeapon(g, id, wf, bx, by, flash) {
+    var c = WCOL[id] || ['#888', '#ddd'];
+    var cx = W / 2 + 30 + bx, base = BAR_Y + 10 + by + wf.dy;
+    var swing = wf.state === 'bash' ? [-0.5, -0.9, 0.3, 0.1][wf.frame] : 0;
+    g.save(); g.translate(Math.round(cx), Math.round(base)); g.rotate(-0.45 + swing);
+    g.fillStyle = '#3a2614'; g.fillRect(-6, -150, 12, 110);                      // neck
+    g.fillStyle = '#222'; g.fillRect(-9, -170, 18, 24);                          // headstock
+    g.fillStyle = '#ddd'; for (var i = 0; i < 6; i++) g.fillRect(-5 + i * 2, -150, 1, 110); // strings
+    if (id === 'twang_gun') { g.fillStyle = c[0]; g.beginPath(); g.arc(0, 0, 42, 0, 7); g.fill(); g.fillStyle = c[1]; g.fillRect(-44, -4, 88, 8); }
+    else { g.fillStyle = c[0]; g.fillRect(-40, -45, 80, 75); g.fillRect(-30, -60, 60, 20); g.fillStyle = c[1]; g.fillRect(-20, -30, 40, 24); }
+    g.restore();
+    if (flash) drawMuzzle(g, W / 2 + bx, BAR_Y - 140 + wf.dy, id);
+  }
+  function drawMuzzle(g, x, y, id) {
+    var col = id === 'low_end' ? '90,140,255' : id === 'twang_gun' ? '160,255,120' : '255,120,220';
+    for (var r = 26; r > 4; r -= 7) { g.fillStyle = 'rgba(' + col + ',' + (0.18 + (26 - r) / 60) + ')'; g.fillRect(Math.round(x - r), Math.round(y - r / 2), r * 2, r); }
+  }
+
+  function drawCrosshair(g, p) {
+    var cx = W / 2, cy = H / 2 - 0, col = (p.powerups && p.powerups.encore > 0) ? '#ffe14d' : '#fff';
+    g.fillStyle = '#000';
+    g.fillRect(cx - 7, cy - 1, 5, 3); g.fillRect(cx + 3, cy - 1, 5, 3); g.fillRect(cx - 1, cy - 7, 3, 5); g.fillRect(cx - 1, cy + 3, 3, 5);
+    g.fillStyle = col;
+    g.fillRect(cx - 6, cy, 4, 1); g.fillRect(cx + 3, cy, 4, 1); g.fillRect(cx, cy - 6, 1, 4); g.fillRect(cx, cy + 3, 1, 4);
+  }
+
+  function drawHurt(g, p, t) {
+    for (var i = 0; i < st.hurts.length; i++) {
+      var h = st.hurts[i], age = t - h.t;
+      if (age < 0 || age > 0.9 || h.a == null) continue;
+      var rel = h.a - (p.angle || 0);
+      var dx = Math.sin(rel), dy = -Math.cos(rel);          // forward = up, right = +x
+      var a = 1 - age / 0.9;
+      g.fillStyle = 'rgba(255,40,40,' + (0.85 * a).toFixed(3) + ')';
+      for (var k = -4; k <= 4; k++) {                        // a chunky arc of blocks around the crosshair
+        var ang = Math.atan2(dy, dx) + k * 0.07, r = 58;
+        var x = W / 2 + Math.cos(ang) * r, y = H / 2 + Math.sin(ang) * r * 0.85;
+        var s = 5 - Math.abs(k) * 0.5;
+        g.fillRect(Math.round(x - s), Math.round(y - s), Math.round(s * 2), Math.round(s * 2));
+      }
+    }
+    st.hurts = st.hurts.filter(function (h) { return t - h.t <= 0.9 && t >= h.t; });
+  }
+  function drawEncoreFrame(g, t) {
+    var a = 0.25 + 0.2 * Math.sin(t * 12);
+    g.fillStyle = 'rgba(255,225,77,' + a.toFixed(3) + ')';
+    g.fillRect(0, 0, W, 3); g.fillRect(0, 0, 3, BAR_Y); g.fillRect(W - 3, 0, 3, BAR_Y);
+  }
+
+  // ---- Status bar -----------------------------------------------------------------------------------------
+  function rect(name, x, y, w, h) { if (hud.rects) hud.rects.push({ name: name, x: x, y: y, w: w, h: h }); }
+  function panel(g, x, w) {
+    rect('panel' + x, x, BAR_Y + 3, w, BAR_H - 5);
+    g.fillStyle = '#120a1c'; g.fillRect(x, BAR_Y + 3, w, BAR_H - 5);
+    g.fillStyle = '#2a1840'; g.fillRect(x, BAR_Y + 3, w, 1); g.fillRect(x, BAR_Y + 3, 1, BAR_H - 5);
+    g.fillStyle = '#06030a'; g.fillRect(x, H - 3, w, 1); g.fillRect(x + w - 1, BAR_Y + 3, 1, BAR_H - 5);
+  }
+  function icon(g, name, x, y, col, glyph) {
+    if (blit(g, 'icons/' + name, x, y, 16, 16)) return;
+    g.fillStyle = col; g.fillRect(x + 1, y + 1, 14, 14); g.fillStyle = '#000'; g.fillRect(x + 1, y + 15, 14, 1);
+    F().draw(g, glyph, x + 8, y + 5, { align: 'center', color: '#000', shadow: false });
+  }
+  function stat(g, x, w, label, val, col, iconName, glyph, low) {
+    panel(g, x, w);
+    icon(g, iconName, x + 4, BAR_Y + 12, col, glyph);
+    F().draw(g, label, x + 24, BAR_Y + 7, { color: '#a58fc4' });
+    var blink = low && (Math.floor(now() * 4) % 2 === 0);
+    F().draw(g, String(Math.max(0, Math.round(val))), x + 24, BAR_Y + 17, { scale: 2, color: blink ? '#ff2a2a' : col });
+  }
+  function drawBar(g, p, t) {
+    g.fillStyle = '#05020a'; g.fillRect(0, BAR_Y, W, BAR_H);
+    g.fillStyle = '#ff2fa0'; g.fillRect(0, BAR_Y, W, 2);                    // neon trim
+    g.fillStyle = '#5a10ff'; g.fillRect(0, BAR_Y + 2, W, 1);
+    stat(g, 2, 96, 'STAMINA', p.stamina, '#ff6a5a', 'stamina', '+', p.stamina < 25);
+    stat(g, 100, 96, 'LEATHER', p.leather, '#d9a066', 'leather', 'L', false);
+    stat(g, 198, 96, 'MOJO', p.mojo, '#5ae0ff', 'mojo', 'M', p.mojo < 10);
+    // face
+    panel(g, 296, 48);
+    var enc = p.powerups && p.powerups.encore > 0;
+    var face = p.dead ? 'face_hurt' : (enc || p.hype >= 80) ? 'face_rock' : (p.stamina < 35 || t - st.hurtT < 0.4) ? 'face_hurt' : 'face_ok';
+    if (!blit(g, 'faces/' + face, 304, BAR_Y + 4, 32, 28)) fallbackFace(g, face, 304, BAR_Y + 4);
+    // hype
+    panel(g, 346, 150);
+    var hx = 350, hy = BAR_Y + 7;
+    icon(g, 'hype', hx, BAR_Y + 12, '#ff4dd2', 'H');
+    F().draw(g, enc ? 'ENCORE!' : 'HYPE', hx + 20, hy, { color: enc ? '#ffe14d' : '#a58fc4' });
+    if (p.combo >= 2) F().draw(g, 'COMBO X' + p.combo, hx + 141, hy, { align: 'right', color: '#9dff6a' });
+    var bw = 120, bh = 10, by2 = BAR_Y + 19, bx2 = hx + 20;
+    g.fillStyle = '#000'; g.fillRect(bx2 - 1, by2 - 1, bw + 2, bh + 2);
+    g.fillStyle = '#2a1840'; g.fillRect(bx2, by2, bw, bh);
+    var frac, col;
+    if (enc) {
+      var tot = (SD.HYPE_CFG && SD.HYPE_CFG.encoreTime) || 8;
+      frac = Math.min(1, p.powerups.encore / tot);
+      col = (Math.floor(t * 10) % 2) ? '#ffe14d' : '#fff7b0';
+    } else { frac = Math.max(0, Math.min(1, (p.hype || 0) / 100)); col = frac >= 0.8 ? '#ff4dd2' : '#c03aff'; }
+    g.fillStyle = col; g.fillRect(bx2, by2, Math.round(bw * frac), bh);
+    g.fillStyle = 'rgba(255,255,255,0.35)'; g.fillRect(bx2, by2, Math.round(bw * frac), 2);
+    for (var i = 1; i < 10; i++) { g.fillStyle = '#05020a'; g.fillRect(bx2 + i * 12, by2, 1, bh); }
+    if (enc) F().draw(g, Math.ceil(p.powerups.encore) + 'S', bx2 + bw / 2, by2 + 2, { align: 'center', color: '#000', shadow: false });
+    // instrument
+    panel(g, 498, 96);
+    var wdef = SD.WEAPONS && SD.WEAPONS[p.weapon];
+    var wname = wdef ? wdef.name : String(p.weapon || '').replace(/_/g, ' ');
+    F().draw(g, 'SLOT ' + (wdef ? wdef.slot : '-'), 502, BAR_Y + 7, { color: '#a58fc4' });
+    var lines = F().wrap(String(wname).toUpperCase(), 15);
+    for (var li = 0; li < Math.min(2, lines.length); li++) F().draw(g, lines[li], 502, BAR_Y + 17 + li * 8, { color: '#9dff6a' });
+    // keys
+    panel(g, 596, 42);
+    F().draw(g, 'KEY', 600, BAR_Y + 7, { color: '#a58fc4' });
+    if (p.keys && p.keys.pass) { if (!blit(g, 'icons/pass', 609, BAR_Y + 15, 16, 16)) { g.fillStyle = '#ffe14d'; g.fillRect(610, BAR_Y + 16, 14, 14); F().draw(g, 'P', 617, BAR_Y + 20, { align: 'center', color: '#000', shadow: false }); } }
+    else { g.fillStyle = '#2a1840'; g.fillRect(610, BAR_Y + 16, 14, 14); g.fillStyle = '#120a1c'; g.fillRect(612, BAR_Y + 18, 10, 10); }
+  }
+  function fallbackFace(g, face, x, y) {
+    g.fillStyle = '#e8b48a'; g.fillRect(x + 6, y + 3, 20, 22);
+    g.fillStyle = '#3a1e0a'; g.fillRect(x + 4, y, 24, 6); g.fillRect(x + 2, y + 4, 4, 20); g.fillRect(x + 26, y + 4, 4, 20);
+    g.fillStyle = '#000';
+    if (face === 'face_rock') { g.fillRect(x + 9, y + 9, 6, 3); g.fillRect(x + 17, y + 9, 6, 3); g.fillRect(x + 11, y + 17, 10, 5); g.fillStyle = '#f33'; g.fillRect(x + 13, y + 19, 6, 2); }
+    else if (face === 'face_hurt') { g.fillRect(x + 10, y + 10, 3, 1); g.fillRect(x + 19, y + 10, 3, 1); g.fillRect(x + 12, y + 19, 8, 2); g.fillStyle = '#c22'; g.fillRect(x + 22, y + 13, 2, 4); }
+    else { g.fillRect(x + 10, y + 9, 3, 3); g.fillRect(x + 19, y + 9, 3, 3); g.fillRect(x + 12, y + 18, 8, 2); }
+  }
+
+  // ---- Boss bar, banner, toasts ---------------------------------------------------------------------------
+  function drawBoss(g, t) {
+    if (!st.bossOn) return;
+    var ents = (SD.world && SD.world.entities) || [], boss = null;
+    for (var i = 0; i < ents.length; i++) { var e = ents[i]; if (e.kind === 'enemy' && SD.ENEMIES && SD.ENEMIES[e.type] && SD.ENEMIES[e.type].boss) { boss = e; break; } }
+    if (!boss && (SD.world && SD.world.phase) !== 'boss') { st.bossOn = false; return; }
+    if (!boss) return;
+    var def = SD.ENEMIES[boss.type], max = Math.max(st.bossMax, def.hp || 1, boss.hp || 0); st.bossMax = max;
+    var frac = Math.max(0, Math.min(1, (boss.hp || 0) / max));
+    var bw = 300, x = (W - bw) / 2, y = 16;
+    rect('boss', x - 2, 4, bw + 4, 20);
+    F().draw(g, (def.name || boss.type).toUpperCase(), W / 2, 5, { align: 'center', color: '#ff7a2a' });
+    g.fillStyle = '#000'; g.fillRect(x - 2, y - 2, bw + 4, 10);
+    g.fillStyle = '#3a0a0a'; g.fillRect(x, y, bw, 6);
+    g.fillStyle = (Math.floor(t * 8) % 2 && frac < 0.25) ? '#ffe14d' : '#ff3a1a'; g.fillRect(x, y, Math.round(bw * frac), 6);
+    g.fillStyle = '#ffb36a'; g.fillRect(x, y, Math.round(bw * frac), 1);
+  }
+  function drawBanner(g, t, minY) {
+    var b = st.banner; if (!b) return;
+    var age = t - b.t; if (age < 0 || age > 2.4) { st.banner = null; return; }
+    var pop = age < 0.12 ? 2 + (1 - age / 0.12) * 2 : 4;   // slams in
+    var y = Math.max(96, (minY || 0) + 10);
+    var bw = Math.max(F().width(b.text, 4), b.sub ? F().width(b.sub, 2) : 0);
+    rect('banner', W / 2 - bw / 2, y, bw, b.sub ? 50 : 28);
+    if (age > 2 && Math.floor(age * 12) % 2) return;     // blink out
+    F().draw(g, b.text, W / 2, y, { scale: Math.round(pop), align: 'center', color: b.color, shadow: '#2b00ff' });
+    if (b.sub) F().draw(g, b.sub, W / 2, y + 36, { scale: 2, align: 'center', color: '#fff' });
+  }
+  function drawToasts(g, t) { // -> bottom y of the toast stack
+    var y = st.bossOn ? 32 : 10;
+    st.toasts = st.toasts.filter(function (o) { return t - o.t <= o.life && t >= o.t; });
+    while (st.toasts.length > 2) st.toasts.shift();          // at most two messages on screen
+    for (var i = 0; i < st.toasts.length; i++) {
+      var o = st.toasts[i], lines = F().wrap(o.text, 48);
+      var a = Math.min(1, (o.life - (t - o.t)) / 0.4);
+      g.globalAlpha = Math.max(0, a);
+      var w = 0; lines.forEach(function (l) { w = Math.max(w, F().width(l, 2)); });
+      g.fillStyle = 'rgba(5,2,10,0.6)'; g.fillRect(Math.round(W / 2 - w / 2 - 6), y - 4, w + 12, lines.length * 18 + 6);
+      rect('toast' + i, Math.round(W / 2 - w / 2 - 6), y - 4, w + 12, lines.length * 18 + 6);
+      for (var j = 0; j < lines.length; j++) { F().draw(g, lines[j], W / 2, y, { scale: 2, align: 'center', color: o.color }); y += 18; }
+      y += 6;
+      g.globalAlpha = 1;
+    }
+    return y;
+  }
+  function drawPickups(g, t) {
+    st.pickups = st.pickups.filter(function (o) { return t - o.t <= 2 && t >= o.t; });
+    var y = BAR_Y - 14;
+    for (var i = st.pickups.length - 1; i >= 0; i--) {
+      var o = st.pickups[i], a = Math.min(1, (2 - (t - o.t)) / 0.4);
+      g.globalAlpha = Math.max(0, a);
+      F().draw(g, o.text, 8, y, { scale: 2, color: o.color });
+      rect('pickup' + i, 8, y, F().width(o.text, 2), 14);
+      g.globalAlpha = 1;
+      y -= 18;
+    }
+  }
+  hud.weaponFrame = function () { var p = player(); return p ? weaponFrame(p, now()) : null; };
+  hud.LAYOUT = { W: W, H: H, BAR_Y: BAR_Y, BAR_H: BAR_H };
+})(SD.ui);

@@ -1,0 +1,251 @@
+// SD.audio: lazy AudioContext, mixer, event wiring, shots-in-key, band clock, positional cues, offline render.
+// The context is created on the first click/keypress (autoplay rule); in ?test=1 it is never created.
+var SD = window.SD || {};
+SD.audio = SD.audio || {};
+(function (A) {
+  var S = A.synth, T = A.theory;
+  A.ctx = null; A.rig = null; A.band = null; A.enabled = false; A.error = null;
+  A.picker = new T.Picker();
+  A.lastNotes = [];          // recent shot notes {t, instrument, notes, chord} (debug/tests)
+  A.song = T.defaultSong();
+  var shotVoices = [], spatials = [], cueLast = {}, offset = null, titleT0 = 0, vol = {}, wasPaused = false;
+  var encoreOn = false;
+
+  function on(name, fn) { if (SD.on) SD.on(name, fn); }
+  function worldTime() { return (SD.world && typeof SD.world.time === 'number') ? SD.world.time : 0; }
+  function gameState() { return SD.game && SD.game.state; }
+  function listener() {
+    var p = SD.world && SD.world.player;
+    if (!p) return null;
+    return { x: p.x, y: p.y, z: (p.z || 0) + 0.64, angle: p.angle || 0 };
+  }
+  A.songTime = function () { return gameState() === 'playing' ? worldTime() : (A.ctx ? A.ctx.currentTime - titleT0 : 0); };
+
+  // ---- Context ---------------------------------------------------------------------------------------
+  A.unlock = function (force) {
+    if (SD.test && !force) return false;
+    try {
+      if (!A.ctx) {
+        var AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) { A.error = 'Web Audio unavailable'; return false; }
+        A.ctx = new AC({ latencyHint: 'interactive' });
+        A.rig = S.makeRig(A.ctx);
+        A.band = new A.Band(A.rig, A.song);
+        A.band.startCrowd();
+        titleT0 = A.ctx.currentTime;
+        A.enabled = true;
+        applyVolumes(true);
+      }
+      if (A.ctx.state === 'suspended' && !isPaused()) A.ctx.resume();
+      return true;
+    } catch (e) { A.error = String(e); A.enabled = false; return false; }
+  };
+  function isPaused() { return !!(SD.paused || gameState() === 'paused'); }
+  A.setPaused = function (p) {
+    if (!A.ctx) return;
+    try { if (p) A.ctx.suspend(); else A.ctx.resume(); } catch (e) {}
+  };
+
+  function applyVolumes(now) {
+    if (!A.rig) return;
+    var v = (SD.settings && SD.settings.volume) || {};
+    var m = v.master == null ? 0.8 : v.master, mu = v.music == null ? 0.8 : v.music, sf = v.sfx == null ? 1 : v.sfx;
+    if (!now && vol.m === m && vol.mu === mu && vol.sf === sf) return;
+    vol = { m: m, mu: mu, sf: sf };
+    var t = A.ctx.currentTime;
+    A.rig.master.gain.setTargetAtTime(0.8 * m * m, t, 0.02);   // squared: sliders feel more even
+    A.rig.music.gain.setTargetAtTime(mu * mu, t, 0.02);
+    A.rig.sfx.gain.setTargetAtTime(sf * sf, t, 0.02);
+  }
+  A.applySettings = function () { applyVolumes(true); };
+
+  function setSongFromLevel() {
+    var lv = (SD.world && SD.world.level) || (SD.LEVELS && SD.LEVELS.gig);
+    A.song = T.songOf(lv);
+    if (A.band) A.band.setSong(A.song);
+  }
+
+  // ---- Shots: every shot is a note of the song, played immediately ------------------------------------
+  // Plays on any rig at time t. Returns {notes, out, end}.
+  function playShot(rig, t, song, picker, e, songT) {
+    var inst = e.instrument || 'electric', inten = e.intensity == null ? 0.5 : e.intensity;
+    var pk = e.notes ? { notes: e.notes, root: e.notes[0], chord: '', velocity: 0.55 + 0.45 * inten } // forced notes (tests)
+      : picker.pick(song, inst, inten, songT);
+    var out, f = T.mtof(pk.root);
+    if (inst === 'banjo') {
+      out = S.pluck(rig, t, { inst: 'banjo', notes: pk.notes, vel: 0.5 * pk.velocity }, rig.sfx);
+    } else if (inst === 'bass') {
+      out = S.pluck(rig, t, { inst: 'bass', notes: pk.notes, vel: 0.75 * pk.velocity, drive: 2.5 }, rig.sfx);
+      S.tone(rig, t, { type: 'sine', f0: f * 2, f1: f, glide: 0.06, dur: 0.45, gain: 0.45 * pk.velocity }, rig.sfx); // sub shockwave
+      S.noise(rig, t, { dur: 0.12, gain: 0.15, filter: { type: 'lowpass', f: 400 } }, rig.sfx);
+    } else {
+      out = S.pluck(rig, t, { inst: inst === 'electric' ? 'electric' : inst, notes: pk.notes, vel: 0.65 * pk.velocity, drive: 4 + inten * 5, strum: 0.004 }, rig.sfx);
+      S.tone(rig, t, { type: 'sine', f0: T.mtof(pk.root + 24), dur: 0.12, gain: 0.05 }, rig.sfx); // magic shimmer, in key
+    }
+    return { notes: pk.notes, chord: pk.chord, out: out, end: out ? out._end : t + 0.5 };
+  }
+  A.playShotOn = playShot;
+
+  function onShot(e) {
+    e = e || {};
+    var songT = worldTime();
+    if (!A.rig) { // still pick the note so the riff state follows the game even when silent
+      var pk = A.picker.pick(A.song, e.instrument || 'electric', e.intensity, songT);
+      remember(songT, e.instrument, pk.notes, pk.chord); return;
+    }
+    var t = A.ctx.currentTime;
+    var r = playShot(A.rig, t, A.song, A.picker, e, songT);
+    remember(songT, e.instrument, r.notes, r.chord);
+    shotVoices.push(r);
+    // Voice limit: at most 6 shot voices ring at once; the oldest fades out fast.
+    shotVoices = shotVoices.filter(function (v) { return v.end > t; });
+    while (shotVoices.length > 6) { var old = shotVoices.shift(); try { old.out.gain.setTargetAtTime(0, t, 0.015); } catch (er) {} }
+  }
+  function remember(t, inst, notes, chord) { A.lastNotes.push({ t: t, instrument: inst || 'electric', notes: notes, chord: chord }); if (A.lastNotes.length > 64) A.lastNotes.shift(); }
+
+  // ---- Cues --------------------------------------------------------------------------------------------
+  // pos {x,y,z} -> positional; id -> follows that entity while it rings. Throttled per name (40 ms).
+  A.cue = function (name, pos, id, minGap) {
+    if (!A.rig || !name) return false;
+    var c = A.ctx, t = c.currentTime;
+    var key = name + (id == null ? '' : '#' + id);
+    if (cueLast[key] != null && t - cueLast[key] < (minGap || 0.04)) return false;
+    if (!A.sfx.has(name)) return false;
+    // global voice cap for positional cues
+    spatials = spatials.filter(function (s) { return s.until > t; });
+    if (spatials.length > 24) return false;
+    cueLast[key] = t;
+    var dest = A.rig.sfx, sp = null, L = listener();
+    if (pos && pos.x != null && L) {
+      sp = S.spatial(A.rig, { x: pos.x, y: pos.y, z: pos.z || 0.5 }, L, A.rig.sfx);
+      dest = sp.input;
+      spatials.push({ node: sp, until: t + 2.5, id: id });
+    }
+    A.sfx.play(A.rig, name, t, dest, { song: A.song, songTime: A.songTime() });
+    return true;
+  };
+  function enemyCue(type, cue, e, gap) {
+    var name = type + '_' + cue;
+    if (!A.sfx.has(name)) name = 'enemy_' + cue;
+    A.cue(name, e, e && e.id, gap);
+  }
+  var PICKUP = { nachos: 'pickup_health', energy_drink: 'pickup_mojo', picks: 'pickup_mojo', leather_jacket: 'pickup_leather',
+    key_pass: 'pickup_key', power_encore: 'pickup_power' };
+
+  function wire() {
+    on('shot', onShot);
+    on('bash', function (e) { A.cue('bash_swing'); if (e && e.hit) A.cue('bash_hit'); });
+    on('hit', function (e) { if (!e) return; A.cue('hit', e, null, 0.03); enemyCue(e.type, 'pain', e, 0.25); });
+    on('kill', function (e) {
+      if (!e) return;
+      enemyCue(e.type, 'death', e, 0.05);
+      if (e.smash) { A.cue('smash'); A.cue('crowd_cheer', null, null, 1); } else A.cue('kill_pop', e, null, 0.05);
+    });
+    on('player_hurt', function () { A.cue('hurt', null, null, 0.12); });
+    on('player_dead', function () { A.cue('player_dead'); if (A.band) A.band.setIntensity('off'); });
+    on('pickup', function (e) { var t = (e && e.type) || ''; A.cue(PICKUP[t] || (t.indexOf('weapon_') === 0 ? 'pickup_weapon' : 'pickup_mojo')); });
+    on('weapon_switch', function () { A.cue('weapon_switch'); });
+    on('enemy_alert', function (e) { if (e) enemyCue(e.type, 'alert', e, 0.5); });
+    on('enemy_windup', function (e) { if (e) enemyCue(e.type, 'windup', e, 0.2); });
+    on('enemy_attack', function (e) { if (e) enemyCue(e.type, 'attack', e, 0.1); });
+    on('wave_start', function () { A.intensity('fight'); });
+    on('wave_clear', function () { A.cue('crowd_cheer', null, null, 1); });
+    on('phase', function (e) { var m = { intro: 'calm', waves: 'fight', find_pass: 'tense', boss: 'boss', escape: 'fight', done: 'off' }; if (e && m[e.name]) A.intensity(m[e.name]); });
+    on('boss_phase', function () { A.intensity('boss'); });
+    on('powerup', function (e) { if (!e) return; if (e.type === 'encore') encoreOn = !!e.on; if (e.on) A.cue('crowd_cheer', null, null, 1); });
+    on('hype_full', function () { A.cue('hype_full'); });
+    on('door', function (e) { if (!e) return; var p = { x: e.cx + 0.5, y: e.cy + 0.5, z: 1 }; A.cue(e.locked ? 'door_locked' : (e.open ? 'door_open' : 'door_close'), p, null, 0.3); });
+    on('secret', function () { A.cue('secret'); });
+    on('sfx', function (e) { if (e && e.name) A.cue(e.name, e.x != null ? e : null); });
+    on('level_start', function () {
+      setSongFromLevel(); A.picker = new T.Picker(); offset = null;
+      if (A.band) { A.band.intensity = 'calm'; A.band.pending = null; A.band.nextStep = null; A.band.setCrowd(0.5); }
+      A.cue('level_start');
+    });
+    on('level_end', function () { if (A.band) A.band.setIntensity('off'); A.cue('level_end'); });
+    on('beat', function (b) { if (encoreOn && b && (b.beatInBar === 1 || b.beatInBar === 3)) A.cue('chant', null, null, 0.1); });
+  }
+  A.intensity = function (name) { if (A.band) A.band.setIntensity(name); A.currentIntensity = name; };
+
+  // ---- Per frame -----------------------------------------------------------------------------------------
+  A.frame = function (alpha, realDt) {
+    if (!A.ctx || !A.rig) return;
+    var p = isPaused();
+    if (p !== wasPaused) { A.setPaused(p); wasPaused = p; offset = null; }
+    if (p) return;
+    applyVolumes(false);
+    var st = gameState(), now = A.ctx.currentTime, songT;
+    if (st !== A._lastState) {                                // back on the title: the band noodles calmly
+      if (st !== 'playing' && st !== 'dead' && st !== 'end' && A.band) { A.band.intensity = 'calm'; A.band.pending = null; A.band.setCrowd(0.15); }
+      A._lastState = st;
+    }
+    if (st === 'playing') songT = worldTime() + (alpha || 0) * (SD.TICK || 1 / 60);
+    else if (st === 'dead' || st === 'end') songT = null;
+    else songT = now - titleT0;                               // title: free-running clock
+    if (songT != null) {
+      var target = now - songT + 0.06;
+      if (offset == null || Math.abs(target - offset) > 0.1) offset = target; else offset += (target - offset) * 0.05;
+      A.band.update(songT, offset, 0.15);
+    } else offset = null;
+    // Positional voices follow the listener (and their entity if it is still around).
+    var L = listener();
+    if (L && spatials.length) {
+      var ents = (SD.world && SD.world.entities) || [];
+      for (var i = 0; i < spatials.length; i++) {
+        var s = spatials[i];
+        if (s.until < now) continue;
+        if (s.id != null) for (var j = 0; j < ents.length; j++) if (ents[j].id === s.id) { s.node.pos = { x: ents[j].x, y: ents[j].y, z: (ents[j].z || 0) + 0.5 }; break; }
+        S.placeSpatial(s.node, L, false);
+      }
+    }
+  };
+
+  // ---- Offline render (tests) ----------------------------------------------------------------------------
+  // opts: { seconds, song, intensity, band (bool), shots: [{t, instrument, intensity}], cues: [{t, name}], sampleRate }
+  // Resolves { peak, nan, rms, notes:[{t, instrument, notes}] } and keeps the AudioBuffer in A.lastRender.
+  A.renderOffline = function (opts) {
+    opts = opts || {};
+    var sr = opts.sampleRate || 44100, secs = opts.seconds || 4;
+    var OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    var ctx = new OAC(2, Math.floor(sr * secs), sr);
+    var rig = S.makeRig(ctx), song = opts.song || T.songOf(SD.LEVELS && SD.LEVELS.gig), picker = new T.Picker();
+    var v = opts.volume || {};
+    rig.master.gain.value = 0.8 * Math.pow(v.master == null ? 1 : v.master, 2);
+    if (opts.band !== false) {
+      var band = new A.Band(rig, song); band.intensity = opts.intensity || 'fight';
+      if (opts.crowd) { band.startCrowd(); band.setCrowd(0.5); }
+      for (var t = 0; t < secs; t += 0.1) band.update(t, 0, 0.1);
+    }
+    var notes = [];
+    (opts.shots || []).forEach(function (s) {
+      var r = playShot(rig, s.t, song, picker, s, s.t);
+      notes.push({ t: s.t, instrument: s.instrument || 'electric', notes: r.notes, chord: r.chord });
+    });
+    (opts.cues || []).forEach(function (c) { A.sfx.play(rig, c.name, c.t, rig.sfx, { song: song, songTime: c.t }); });
+    return ctx.startRendering().then(function (buf) {
+      var peak = 0, nan = 0, sum = 0, n = 0;
+      for (var ch = 0; ch < buf.numberOfChannels; ch++) {
+        var d = buf.getChannelData(ch);
+        for (var i = 0; i < d.length; i++) { var x = d[i]; if (x !== x) { nan++; continue; } var a = Math.abs(x); if (a > peak) peak = a; sum += x * x; n++; }
+      }
+      A.lastRender = buf;
+      return { peak: peak, nan: nan, rms: Math.sqrt(sum / Math.max(1, n)), notes: notes, length: buf.length, sampleRate: sr };
+    });
+  };
+
+  // ---- Init -----------------------------------------------------------------------------------------------
+  A.init = function () {
+    if (A._inited) return;
+    A._inited = true;
+    try {
+      setSongFromLevel();
+      wire();
+      var fr = function (alpha, dt) { try { A.frame(alpha, dt); } catch (e) { A.error = String(e); } };
+      if (SD.onFrame) SD.onFrame(fr);
+      else { var loop = function () { fr(0, 1 / 60); requestAnimationFrame(loop); }; requestAnimationFrame(loop); }
+      var unlock = function () { A.unlock(); };
+      window.addEventListener('pointerdown', unlock, true);
+      window.addEventListener('keydown', unlock, true);
+    } catch (e) { A.error = String(e); }
+  };
+})(SD.audio);
