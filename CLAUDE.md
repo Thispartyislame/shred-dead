@@ -129,6 +129,14 @@ names bent from real names.
 - **The Faceless Virtuoso**: masked mystery shredder; glitches, teleports mid-solo, leaves decoy afterimages.
 - **Funk Machine**: tight-groove rhythm player; perfectly timed sixteenth-note bursts that lock to the band's beat.
 - **Doom Drone Monk**: hooded, robed, amp-wall altar; one note held forever, a slowly growing sludge field.
+- **The Blues Lawyer** (boss): a weekend-warrior attorney in a three-piece suit and loosened tie, playing a
+  pristine $40,000 vintage-reissue guitar he can barely play, through a boutique amp still wearing its price tag.
+  Fights in a wood-panelled boardroom / blues-jam bar. Attacks: endless 12-bar solos of the same five notes (slow,
+  unavoidable note streams that only hurt if you stand still), hurls subpoenas and cease-and-desist letters (homing
+  paper), files "objections" that freeze your weapon for a few seconds, and summons associate lawyers in matching
+  suits. Phase 2: he pulls out the gear receipts (a storm of paper and pedal boxes). Phase 3: "one more song" -
+  he refuses to leave the stage and the house lights flash. Death: buries himself in billable hours; drops a
+  "settlement" of mojo.
 - **Gear Acquisition Syndrome** (boss): a heap of every pedal, amp and guitar ever bought, cables for limbs; spawns
   pedal minions, each phase plugs in a new effect (fuzz cloud, delay echoes, octave-down quakes).
 Each has walk, attack, pain and a goofy death (explodes into picks, deflates, melts into a puddle
