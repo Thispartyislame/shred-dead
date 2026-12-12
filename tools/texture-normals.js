@@ -2,6 +2,7 @@
 // art/textures/<name>.png (C6).
 //   node tools/texture-normals.js            (all textures; keeps any _n/_r.png you changed by hand)
 //   node tools/texture-normals.js brick_black stage_boards
+//   node tools/texture-normals.js --force    (also overwrite maps that differ from what this tool wrote)
 // Maps are 256x256 (or the colour texture's size if larger). Normal: RGB = n * 0.5 + 0.5, x along u (image right),
 // y along v (image UP), z out of the surface. Roughness: grey, 0 = mirror, 255 = fully rough.
 // How: a height map is derived from the colour image with a rule per texture (below), lightly blurred so pixel-art
@@ -218,7 +219,7 @@ function main(argv) {
     for (const [suffix, make] of [['_n', () => normalMap(hm.h, rule.strength * KS)], ['_r', () => roughMap(hm, rule)]]) {
       const dst = path.join(DIR, name + suffix + '.png');
       const key = 'textures/' + name + suffix + '.png';
-      if (fs.existsSync(dst) && prot[key] !== sha1(fs.readFileSync(dst))) { kept++; console.log('  keep ' + key + ' (changed by hand)'); continue; }
+      if (!argv.includes('--force') && fs.existsSync(dst) && prot[key] !== sha1(fs.readFileSync(dst))) { kept++; console.log('  keep ' + key + ' (changed by hand)'); continue; }
       hm = hm || height();
       const buf = PNG.sync.write(make(), { colorType: suffix === '_r' ? 0 : 2 });
       fs.writeFileSync(dst, buf);
