@@ -126,12 +126,32 @@ bathroom stall, above the stage on the lighting rig).
   palette). When Steve draws a file with the same name it simply replaces the placeholder. After
   any art change run `node tools/pack-assets.js`.
 
+### Blender pipeline (from build 2)
+- Source models live in `art/blender/<name>.blend` (characters, props, view models). They are first built by
+  Python scripts in `blender/` (so they can be regenerated), but the `.blend` is the source of truth once it exists:
+  Steve can open it, sculpt, repaint, re-pose, and re-render. Scripts never overwrite a `.blend` Steve changed
+  (same protection as PNGs, `art/.placeholders.json` records generated hashes).
+- Rendering: `python3 blender/render.py <name|all>` (with the `bpy` module: `pip install bpy`), or on a desktop
+  `blender -b art/blender/<name>.blend --python blender/render.py -- <name>`. Every script accepts both.
+- Sprites are rendered at eye level (camera height = player eye, horizontal), angles 0-4 per the Art convention,
+  with Cycles (CPU, low samples, denoised) or Workbench, at a higher resolution, then reduced to pixel art by
+  `blender/lib/post.py`: area downscale to the target density, per-sprite limited palette, 1 px dark outline, hard
+  alpha. Each frame writes the colour PNG and a matching normal map `<same name>_n.png` (see C6). Stylised, goofy,
+  chunky shapes that read at 640x360; not photoreal.
+- Pixel density: characters and props 80 px per unit, pickups/fx 64, textures 64 per unit (unchanged).
+- Hand-drawn PNGs without a `_n.png` still work (lit as flat, facing the camera).
+
 ## Roadmap
 1. DONE (build 1, 2026-12-11): Level 1 "The Gig" vertical slice (see "Build history").
-2. More instruments, enemies and power-ups; levels 2+ (ideas: record store, music festival,
-   guitar factory, hell's own arena tour).
-3. Options (mouse sensitivity, FOV, resolution scale, volume) are done; still to do: save progress, difficulty levels.
-4. Known follow-ups: multi-page sprite atlases (budget is 64% used; drawing angles 5-7 for every character won't fit
+2. IN PROGRESS (build 2): Blender art pipeline, normal-mapped sprites and textures, correct first-person
+   instruments, multi-page atlases (see `.claude/next-build.md`).
+3. Steve's plan: **multi-level game with a story mode and a skill tree.** Levels 2+ (ideas: record store, music
+   festival, guitar factory, hell's own arena tour), a story that strings the levels together (cutscene/comic panels
+   between levels, the band on tour), a skill tree spending points earned in play (e.g. per instrument, stamina/
+   mojo/hype, Encore upgrades), saved progress. Needs its own design pass with Steve before building:
+   new contracts for campaign/progression, save data, skill definitions and their hooks into combat tables.
+4. Options (mouse sensitivity, FOV, resolution scale, volume) are done; still to do: difficulty levels.
+5. Known follow-ups: multi-page sprite atlases (budget is 64% used; drawing angles 5-7 for every character won't fit
    one 2048 page), human playtest of balance (bots say the waves may now be on the easy side; knobs: boss flame
    cooldown/hp, `SD.WAVE_CFG.maxAlive`), the pocket between drummer and drum kit can trap pathing.
 
@@ -160,7 +180,9 @@ bathroom stall, above the stage on the lighting rig).
 Specialist builders in `.claude/agents` own areas and edit only their own files:
 - **dev-engine**: `js/core.js`, `js/engine/` (renderer, lights, collision, input, loop, debug hooks)
 - **dev-combat**: `js/game/` (player, instruments, projectiles, enemies + AI, pickups, power-ups, hype, waves)
-- **dev-world**: `js/world/`, `art/`, `tools/` (levels, sprites/animations, textures, placeholder art, asset packing)
+- **dev-world**: `js/world/`, `art/`, `tools/`, `blender/` (levels, sprites/animations, textures, Blender models and
+  renders, placeholder art, asset packing). Two dev-world builders may run at once on disjoint files; the brief says
+  which files each owns.
 - **dev-audio-hud**: `js/audio/`, `audio/`, `js/ui/`, `index.html`, `css/` (sound, music, HUD, menus)
 
 `/build <request>` makes the main session the orchestrator: plan by area, brief the builders
@@ -255,12 +277,21 @@ keys:{pass:true}, powerups:{encore:secondsLeft}, combo, dead, eye (0.64), bob? }
 
 ### C6. Sprites and atlases (owner world)
 `SD.SPRITES[name] = { size: [w,h] px, scale: units per pixel (default 1/64), angles: 1|8, anims: { <anim>: { frames,
-fps, loop } }, fullbright? }`. Packed art, `SD.ASSETS` (from `js/gen/assets.js`):
-- `textures: { size: 64, names: [..], image: dataURL }` — vertical strip, layer i = names[i] (engine loads as a TEXTURE_2D_ARRAY).
-- `sprites: { image, regions: { '<thing>/<anim>_<angle>_<frame>': {x,y,w,h} } }` — angle omitted parts (5-7) mean
-  mirror of 8-angle (3→5, 2→6, 1→7); 1-angle sprites use angle 0.
-- `hud: { image, regions: { 'weapons/<weapon>_<state>_<frame>': ..., 'icons/<name>': ..., 'faces/<name>': ... } }`.
+fps, loop } }, fullbright? }`. Packed art, `SD.ASSETS` (from `js/gen/assets.js`), **build 2 layout**:
+- `textures: { size: 64, names: [..], image: dataURL, normals: dataURL|null }` — vertical strips, layer i = names[i];
+  `normals` has the same layout (a texture without `art/textures/<name>_n.png` gets a flat normal layer, or one
+  derived from its brightness by the packer).
+- `sprites: { pages: [dataURL, ...], normals: [dataURL|null, ...], regions: { '<thing>/<anim>_<angle>_<frame>':
+  {page, x, y, w, h} } }` — pages at most 2048x2048 each (engine loads them as one TEXTURE_2D_ARRAY, so all pages
+  share one size: the packer pads to the largest); `normals[i]` matches page i pixel-for-pixel (null = flat).
+  Angle omission and mirroring as before (a mirrored frame also mirrors its normal's x).
+- `view: { pages: [...], normals: [...], regions: { '<weapon>/<state>_<frame>': {page, x, y, w, h, sx, sy} } }` —
+  first-person view-model frames; `sx, sy` = where the frame's top-left sits on the 640x360 screen at rest.
+- `hud: { image, regions: { 'icons/<name>': ..., 'faces/<name>': ... } }` (weapons moved to `view`).
 - `sounds: { name: dataURL }` (optional recorded audio).
+Normal maps: RGB = normal * 0.5 + 0.5. Sprites and view frames: screen/camera space (x right, y up, z toward the
+viewer). Textures: tangent space (x along u, y along v up the wall / north on floors, z out of the surface).
+Source files: `<name>_n.png` next to `<name>.png`.
 Missing regions render as a magenta box (engine) so gaps are obvious. Each atlas is at most 2048×2048.
 Projectile and fx sprites are drawn centred on their z; everything else stands on its feet (bottom centre).
 `entity.scale` multiplies sprite size.
@@ -274,7 +305,10 @@ Names (world draws all of these; combat/engine/ui use exactly these):
   `neon_sign`, `speaker`, `van`, `crate`, `trash_can`, `coat_rack`, `mixing_desk`.
 - Projectiles/fx (1 angle): `bolt_chord`, `note_pellet`, `bass_wave`, `enemy_arpeggio`, `enemy_bent_note`, `enemy_flame`,
   `fx_puff`, `fx_spark`, `fx_picks`, `fx_glitter`, `fx_hairspray`.
-- Weapons (HUD view sprites, states `idle`(1) `fire`(3) `bash`(4)): `old_faithful`, `twang_gun`, `low_end`.
+- Weapons (view-model frames in `view`, states `idle`(1+) `fire`(3+) `bash`(4+) `raise`(optional)): `old_faithful`,
+  `twang_gun`, `low_end`. Held as a player holds the instrument, seen from your own eyes looking down over it:
+  body lower right, top edge (upper bout) and strings toward you, neck running up-left, fretting hand on the neck,
+  picking hand over the strings. Not the audience view.
 - HUD icons: `stamina`, `leather`, `mojo`, `hype`, `pass`, `encore`; faces: `face_ok`, `face_hurt`, `face_rock`.
 Textures: free names chosen by world (e.g. `brick_black`, `poster_wall`, `stage_boards`, `checker_floor`, `bar_wood`,
 `tile_bathroom`, `alley_brick`, `metal_door`, `ceiling_tiles`, `carpet_sticky`), listed in the level legend.
@@ -297,6 +331,14 @@ combat: `shot {weapon, instrument, x,y,z, intensity}` · `bash {weapon, hit}` ·
 `sfx {name, x?,y?,z?}` (misc: `jump land jumppad glass_break lift door_locked empty bonk`).
 core: `beat {n, bar, beatInBar}` · `pause {paused}` (also when pointer lock is lost). ui: `settings` (after any change;
 calls `SD.engine.applySettings` if present). The **ui owns the pause key**: nothing else acts on the `pause` action. Engine handles `shake` and `flash`; audio and ui listen to whatever they need.
+
+### C9. View model (build 2)
+- dev-audio-hud decides WHAT to show each frame (weapon, state, frame, bob, sway, raise/lower) and writes
+  `SD.view.weapon = { key: '<weapon>/<state>_<frame>', dx, dy, scale, alpha }` (offset in 640x360 pixels from the
+  region's `sx, sy`). `SD.view.weapon = null` hides it (title, death, end).
+- dev-engine draws it in WebGL after the world and before post: depth test off, lit per pixel with its normal map by
+  the lights near the player (ambient + nearest lights, muzzle flash), so stage colours and the disco ball play over
+  the instrument. The 2D `#hud` canvas keeps everything else (bar, text, crosshair).
 
 ## Testing
 `npm install` once, then `node tests/run-all.js` (Playwright + Chromium, WebGL via SwiftShader; see

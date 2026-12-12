@@ -8,11 +8,11 @@ You are an independent reviewer for Shred Dead (a goofy Rise-of-the-Triad-style 
 
 ## Your area
 
-`js/world/`, `art/`, `tools/`, `js/gen/assets.js`.
+`js/world/`, `art/`, `tools/`, `blender/`, `js/gen/assets.js`.
 
 ## Check
 
-Run the level checker and the packer. Every level: reachable areas, keys before doors, secrets reachable and rewarding, spawners clear of walls, no softlocks, clear routes back to the objective, lighting mood per room. Art: every sprite has all angles/frames it claims, consistent palette and scale, feet on the ground line, readable silhouettes at 640x360, file names match the convention in CLAUDE.md, replacing a PNG by hand and re-packing works. The packed file is up to date with art/.
+Run the level checker and the packer. Every level: reachable areas, keys before doors, secrets reachable and rewarding, spawners clear of walls, no softlocks, clear routes back to the objective, lighting mood per room. Blender pipeline: re-render one model and one view model from its `.blend` and from scratch, check Steve's edited `.blend`/PNG files survive, check colour and `_n.png` normal maps line up and point the right way (lit from the left looks lit from the left in game). Art: every sprite has all angles/frames it claims, consistent palette and scale, feet on the ground line, readable silhouettes at 640x360, file names match the convention in CLAUDE.md, replacing a PNG by hand and re-packing works. The packed file is up to date with art/.
 
 ## Ground rules (all reviewers)
 

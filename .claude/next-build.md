@@ -1,46 +1,26 @@
-# Next /build: Level 1 vertical slice — "The Gig"
+# Next /build: build 2 — better graphics with Blender
 
-Status: **built 2026-12-11** (see CLAUDE.md "Build history"). Next: a human playtest, then build 2.
+Status: **in progress** (2026-12-11).
 
 ## What the user asked for (their words, lightly tidied)
 
-"A goofy guitar-based first-person shooter. Your weapons are different stringed instruments that shoot
-special magic powers to damage enemies, or can be used as a melee weapon to bash. Graphics like Rise of
-the Triad: better than Doom but not full 3D. The first level is a night club where you're playing on
-stage with a band and the room starts to flood with monsters that look like famous guitar players."
+"Review this, try to make the graphics better. The guitar is at the wrong angle. You would be looking at it like
+you hold it. From the back. Feel free to start bringing Blender in to upgrade the art. I plan on making this
+multi level with a skill tree and a story mode."
 
 ## Goal of this build
 
-One complete, playable, good-looking level from title screen to level-end screen. Quality over
-quantity: three instruments that feel great beat nine that feel flat.
-
-## Scope
-
-1. **Contracts** (orchestrator, first): level format, entity/thing shape, sprite definition, weapon and
-   enemy data tables, event names (shot, hit, kill, smash, pickup, wave, beat, door, boss phase),
-   sound cue names. Write them into CLAUDE.md.
-2. **dev-engine:** the WebGL2 renderer with variable floor/ceiling heights, doors, one lift, billboard
-   sprites with 8 angles, coloured dynamic lights incl. moving disco-ball spots and beat-synced stage
-   lights, fog, 640x360 nearest upscale, look up/down; collision, hitscan, swept projectiles, line of
-   sight; fixed tick, input with pointer lock, `SD.debug` hooks and `?test=1`.
-3. **dev-world:** "The Gig" at The Sticky Floor (stage, dance floor, bar, bathrooms, green room, sound
-   booth, coat check, back alley, loading dock; 2-3 secrets; Backstage Pass key), placeholder textures
-   and sprites (player instruments' view sprites, 4 enemy types + the boss, band NPCs, pickups, props),
-   the packer and the level checker.
-4. **dev-combat:** player movement and stats; instruments 1-3 (Old Faithful, Twang Gun, Low End) with
-   fire and bash; 4 enemy types (Hair Metal Shredder, Grunge Zombie, Blues Ghoul, Windmill Brute) and
-   The Burning Lefty boss; mojo/stamina/leather pickups, the Encore power-up, hype meter; waves through
-   the front doors, bathrooms and loading dock; key door; boss on the stage; exit to the tour van.
-5. **dev-audio-hud:** synthesized instrument sounds (shots in the song's key), drummer + bar-band song
-   with calm/fight/boss intensity, enemy cues with positional audio, mixer + limiter; HUD with the
-   view-model instrument; title, pause, options (sensitivity, FOV, volumes), level-end stats.
+A clear visual step up, still "better than Doom, not full 3D", chunky pixels, goofy:
+1. Blender pipeline for characters, props and the first-person instruments (CLAUDE.md "Blender pipeline").
+2. Normal-mapped lighting on sprites, textures and the view model, so coloured lights shape everything (C6, C9).
+3. First-person instruments held correctly (C6 weapons wording): looking down over the body, neck up-left, hands
+   in playing position; fire = strum with string glow, bash = a swing with the body.
+4. Multi-page atlases so art can grow (and more levels later) (C6).
+The multi-level / skill tree / story mode plan is recorded in the roadmap; it gets its own design pass and build.
 
 ## Done means
-
-- `node tests/run-all.js` passes: boots with no page errors; renders (screenshot not blank, lights visible);
-  collision and determinism; each instrument damages; waves complete; key opens its door; boss dies;
-  level ends; level checker passes.
-- Screenshots from the stage, dance floor, bar, alley and boss fight look like a lit, readable,
-  chunky-pixel 2.5D club, not flat or muddy.
-- A scripted run plays the level start to finish.
-- CLAUDE.md updated (contracts, what was built, how to replace art).
+- Before/after screenshots at the same spots (stage, dance floor with enemies, bar, boss) show a clear improvement.
+- Every character, prop and the three instruments come from Blender (or are kept from build 1 where Blender was
+  not better, with a reason), with normal maps.
+- Full suite passes; new tests for multi-page atlases, normal-map lighting direction, view-model draw.
+- Re-rendering everything takes a practical time on 2 CPU cores (report it); Steve can open each `.blend`.
