@@ -68,7 +68,12 @@ own designs, with no brand names, logos or model numbers.
 ## Power-ups added for the campaign
 - **Djent Mode**: a glossy white eight-string with two black humbuckers; for 15 s your instrument swaps for it in the view and every
   shot is a low, chunky palm-muted chug doing about double damage, with screen shake on each hit. The Djentleman drops
-  one when he dies. Our own body and headstock design (no brand names, logos or model look-alikes).
+  one when he dies.
+  **Music:** picking it up cuts the band to an original, super heavy djent track for the 15 s: synthesized
+  low-tuned eight-string (low F#) palm-muted chugs in an odd-meter polyrhythm (e.g. a 7- or 5-note chug cycle over
+  steady 4/4 kicks and snare), kick drum locked to every chug, short gated silences between bursts, a dissonant
+  clean ambient pad on top. Your shots join the riff (each chug lands on the riff's root). When the power-up ends the
+  djent track fades out over about 2 s while the level's band fades back in. Our own body and headstock design (no brand names, logos or model look-alikes).
 
 ## Satire layer (everywhere)
 - **Pickups:** Nachos (stamina), Tone Juice energy drink (mojo), Picks, Leather Jacket, the Backstage Pass.

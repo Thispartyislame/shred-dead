@@ -110,7 +110,7 @@ def build_neck(P, M, inst):
     L.box('nut', (0.006, wn, 0.006), M['bone'], inst, loc=(xn + 0.002, 0, zt), r=0.0015)
     # headstock (usually off the left edge of the screen; kept so bash poses look right)
     hl = P.get('head_len', 0.19)
-    hs = L.mat(P['name'] + '_head', P.get('head_col', P['neck_col']), 0.5)
+    hs = L.mat(P['name'] + '_headstock', P.get('head_col', P['neck_col']), 0.5)
     ho = L.chaikin([(xn, -wn / 2), (xn + hl * 0.5, -wn / 2 - 0.006), (xn + hl, -wn / 2 + 0.004), (xn + hl + 0.01, wn / 2 + 0.012),
                     (xn + hl * 0.4, wn / 2 + 0.03), (xn + 0.02, wn / 2 + 0.01), (xn, wn / 2)], 2)
     L.slab('headstock', ho, 0.016, 0.005, hs, inst, z0=zt - 0.024)

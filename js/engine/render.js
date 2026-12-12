@@ -25,7 +25,7 @@
   var VIEW_NAVG = [0, 0.3, 0.7];    // view models are seen from above: their normals lean up
   var VIEW_SPEC = 0.1;    // view-model specular strength (only with a normal map): a small highlight
   var VIEW_FILL = 0.1;    // view-model fill light added to the room's ambient
-  var VIEW_MAX = 1.3;     // view-model light cap: it sits right under the lights, so keep its colours from clipping
+  var VIEW_MAX = 1.2;     // view-model light cap: it sits right under the lights, so keep its colours from clipping
 
   var gl, canvas, prog, post, U = {}, PU = {};
   var texArray, texNArray, spr = null, view = null, maskTex, fbo, fboTex, fboDepth, fboW = 0, fboH = 0;
