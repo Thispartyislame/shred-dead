@@ -75,7 +75,8 @@ Decided with Steve:
 - **Story between levels as pixel-art comic panels** (pages shown between levels).
 - **Three difficulties**: Easy / Normal / Hard. Beating Hard with a normal class unlocks the Bass Player.
 - **Skill points from level-ups**: kills and style (combos, Smashes, hype) give XP; each level-up gives points.
-Still to design: the trees' contents per class, XP curve, save format, and the campaign's level list and story.
+Campaign plan (5 levels, ~1 hour, story, pedal grenades, satire layer, build order): **`design/campaign.md`**.
+Still to design: the trees' contents per class, XP curve, save format.
 
 
 ### Controls
@@ -157,8 +158,9 @@ bathroom stall, above the stage on the lighting rig).
   player; **angle 2 = the thing faces screen-left, so you see its left side**; 4 = back; 5–7 may be
   omitted and are mirrored from 3–1), frames from 0. Frame size
   is free (e.g. 64×96); the bottom centre is the feet. Transparent background.
-- Weapon view sprites: `art/hud/weapons/<weapon>_<state>_<frame>.png` (idle, fire, bash), 320×200,
-  drawn at the bottom centre of the 640×360 screen.
+- First-person instruments (build 2): `art/view/<weapon>/<state>_<n>.png` + `_n.png` + `frames.json` (screen
+  position per frame), rendered from `art/blender/vm_<weapon>.blend` by `blender/viewmodels/`; see `art/view/README.md`.
+  Their generated-file hashes live in `art/.placeholders-view.json`.
 - Full file list, sizes and frame counts: `art/README.md`. Commands: `node tools/gen-art.js` (regenerates
   placeholders, never overwrites a file Steve changed; delete a PNG to get its placeholder back),
   `node tools/pack-assets.js` (after any art change), `node tools/check-level.js` (level sanity).
