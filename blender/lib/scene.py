@@ -29,6 +29,9 @@ DEFAULT_SPEC = {
     'light': [-0.45, 0.55, 0.7],  # baked key light direction in camera space (x right, y up, z toward the viewer)
     'shade': [0.92, 0.32],  # baked shading: ambient, key strength (the game adds its own lights on top via normals)
     'ao': 0.35,           # how much ambient occlusion darkens creases (0..1)
+    'rim': 0.45,          # baked rim light: silhouette edges on the key-light side light up (readability)
+    'saturation': 1.3,    # colour boost (1 = as modelled)
+    'contrast': 1.15,     # value spread around mid grey (1 = as modelled)
     'normal_step': 8,     # normal map x/y snapped to 1/8 steps: crisper pixel-art shading and 2x smaller PNGs
 }
 

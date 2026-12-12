@@ -33,7 +33,16 @@ def reduce(p, spec):
     amb, key = spec['shade']
     lam = np.clip(n @ L, 0, 1)
     ao = 1 - spec['ao'] * (1 - np.clip(p['ao'], 0, 1))
-    col = p['albedo'] * ((amb + key * lam) * ao)[..., None] + p['emit']
+    lxy = L[:2] / max(np.linalg.norm(L[:2]), 1e-6)
+    rim = np.clip(1 - n[..., 2], 0, 1) ** 1.5 * np.clip(n[..., :2] @ lxy, 0, 1) * spec.get('rim', 0)
+    col = p['albedo'] * ((amb + key * lam) * ao + rim)[..., None] + p['emit']
+    sat, con = spec.get('saturation', 1), spec.get('contrast', 1)
+    if sat != 1 or con != 1:  # punchier colour and value range, done in sRGB like a paint program would
+        s_ = srgb(col)
+        lum = (s_ @ np.array([0.3, 0.59, 0.11], np.float32))[..., None]
+        s_ = np.clip(lum + (s_ - lum) * sat, 0, 1)
+        s_ = np.clip(0.5 + (s_ - 0.5) * con, 0, 1)
+        col = np.where(s_ <= 0.04045, s_ / 12.92, ((s_ + 0.055) / 1.055) ** 2.4).astype(np.float32)
     wsum = _block(a, f).sum((1, 3))
     cov = wsum / (f * f)
     safe = np.maximum(wsum, 1e-6)[..., None]

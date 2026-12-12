@@ -16,8 +16,16 @@
   var BASE_W = 640, BASE_H = 360;
   var FLOATS = 13; // pos3 uvw3 nrm3 col3 flag1
   var PITCH_MAX = 35 * Math.PI / 180;
-  var VIEW_SPEC = 0.35;   // view-model specular strength (only with a normal map)
-  var VIEW_FILL = 0.22;   // view-model fill light added to the room's ambient
+  // Sprite / view-model shading. Build 1 lit every sprite pixel with a flat 0.9 per light. Normal maps keep that as the
+  // base and add SPR_SHAPE * N.(L) relative to the art's average normal (uNAvg), so a normal-mapped sprite is as bright
+  // on average as the same sprite lit flat (no darker club), while pixels facing a light get brighter and pixels
+  // facing away get darker. Sprites without normals (null page) get exactly the build-1 term.
+  var SPR_BASE = 0.9, SPR_SHAPE = 0.55, SPR_MIN = 0.2;
+  var SPR_NAVG = [0, 0.03, 0.72];   // average camera-space normal of the packed Blender sprites (measured)
+  var VIEW_NAVG = [0, 0.3, 0.7];    // view models are seen from above: their normals lean up
+  var VIEW_SPEC = 0.1;    // view-model specular strength (only with a normal map): a small highlight
+  var VIEW_FILL = 0.1;    // view-model fill light added to the room's ambient
+  var VIEW_MAX = 1.3;     // view-model light cap: it sits right under the lights, so keep its colours from clipping
 
   var gl, canvas, prog, post, U = {}, PU = {};
   var texArray, texNArray, spr = null, view = null, maskTex, fbo, fboTex, fboDepth, fboW = 0, fboH = 0;
@@ -54,7 +62,7 @@
     'uniform sampler2DArray uTex; uniform sampler2DArray uTexN; uniform sampler2DArray uSpr; uniform sampler2DArray uSprN;',
     'uniform usampler2D uMask; uniform usampler2D uFlags;',
     'uniform int uMode; uniform int uNumLights; uniform float uAlpha; uniform float uSpec;',
-    'uniform vec3 uBR; uniform vec3 uBU; uniform vec3 uBF;',
+    'uniform vec3 uBR; uniform vec3 uBU; uniform vec3 uBF; uniform vec3 uNAvg;',
     'uniform vec4 uLPos[' + MAX_LIGHTS + ']; uniform vec4 uLCol[' + MAX_LIGHTS + ']; uniform vec4 uLExt[' + MAX_LIGHTS + '];',
     'uniform vec3 uCam; uniform vec3 uFogCol; uniform float uFogDen; uniform ivec2 uGrid;',
     'in vec3 vPos; in vec3 vUV; in vec3 vNrm; in vec4 vCol;',
@@ -62,12 +70,15 @@
     'float hash1(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233)))*43758.5453); }',
     'vec3 discoCol(float h){ h=fract(h)*6.0; return clamp(vec3(abs(h-3.0)-1.0, 2.0-abs(h-2.0), 2.0-abs(h-4.0)),0.0,1.0); }',
     'void main(){',
-    '  vec4 tex; bool sprite = uMode==1 || uMode==3; vec3 N;',
-    '  if (vCol.a > 1.5) { tex = vec4(1.0,0.0,1.0,1.0); N = sprite ? uBF : vNrm; }',
+    '  vec4 tex; bool sprite = uMode==1 || uMode==3; vec3 N; vec3 NA = vec3(0.0);',
+    '  if (vCol.a > 1.5) { tex = vec4(1.0,0.0,1.0,1.0); N = sprite ? uBF : vNrm; NA = N; }',
     '  else if (sprite) {',
     '    tex = texture(uSpr, vUV); if (tex.a < 0.5) discard;',
-    '    vec3 n = texture(uSprN, vUV).xyz*2.0-1.0; n.x *= vNrm.z;',
+    // vNrm.z: sign = mirror (flips the normal x), |z| > 1.5 = this page has no normal map (flat, build-1 lighting)
+    '    vec3 n = texture(uSprN, vUV).xyz*2.0-1.0; n.x *= sign(vNrm.z);',
     '    N = normalize(uBR*n.x + uBU*n.y + uBF*n.z);',
+    '    vec3 na = abs(vNrm.z) > 1.5 ? vec3(0.0,0.0,1.0) : uNAvg;',
+    '    NA = uBR*na.x + uBU*na.y + uBF*na.z;',
     '  } else {',
     '    tex = texture(uTex, vUV);',
     '    vec3 n = texture(uTexN, vUV).xyz*2.0-1.0;',
@@ -101,7 +112,7 @@
     '      vec3 L = uLPos[i].xyz - vPos; float d = length(L); float r = uLPos[i].w;',
     '      if (d>=r) continue;',
     '      vec3 Ld = L/max(d,1e-4); float nl = dot(N, Ld);',
-    '      float lam = sprite ? 0.3 + 0.8*clamp((nl+0.5)/1.5, 0.0, 1.0) : 0.25 + 0.75*max(nl, 0.0);',
+    '      float lam = sprite ? max(' + SPR_BASE.toFixed(3) + ' + ' + SPR_SHAPE.toFixed(3) + '*(nl - dot(NA, Ld)), ' + SPR_MIN.toFixed(3) + ') : 0.25 + 0.75*max(nl, 0.0);',
     '      float a = 1.0 - d/r;',
     '      vec3 add;',
     '      if (uLExt[i].x > 0.5) {',
@@ -119,7 +130,7 @@
     '      lit += add * lam;',
     '      if (uSpec > 0.0 && nl > 0.0) spec += add * pow(max(dot(N, normalize(Ld+V)), 0.0), 20.0);',
     '    }',
-    '    lit = min(lit, vec3(2.4));',
+    '    lit = min(lit, vec3(uMode==3 ? ' + VIEW_MAX.toFixed(3) + ' : 2.4));',
     '  }',
     '  vec3 c = tex.rgb * lit + spec * uSpec;',
     '  if (uMode != 3) {',
@@ -230,7 +241,7 @@
   function buildPages(imgs, nimgs, fallbackChecker) {
     var w = 0, h = 0, n = imgs.length;
     imgs.forEach(function (im) { if (im) { w = Math.max(w, im.width); h = Math.max(h, im.height); } });
-    var out = { w: w || 8, h: h || 8, pages: n };
+    var out = { w: w || 8, h: h || 8, pages: n, has: imgs.map(function (im, i) { return !!(im && nimgs[i]); }) };
     out.tex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, out.tex);
     if (!w) {
@@ -702,7 +713,7 @@
       var col = baseLight(w, SD.collide.cellAt(p[0], p[1]));
       var lx = cx - rx * ww / 2, ly = cy - ry * ww / 2, hx = cx + rx * ww / 2, hy = cy + ry * ww / 2, zt = zb + hh;
       // normal slot: entity position (light-mask cell) and the mirror sign for the normal map's x
-      var ex = p[0], ey = p[1], ms = flip ? -1 : 1;
+      var ex = p[0], ey = p[1], ms = (flip ? -1 : 1) * (reg && spr.has[pg] ? 1 : 2);
       S.v(lx, ly, zb, u0, v1, pg, ex, ey, ms, col[0], col[1], col[2], flag);
       S.v(hx, hy, zb, u1, v1, pg, ex, ey, ms, col[0], col[1], col[2], flag);
       S.v(hx, hy, zt, u1, v0, pg, ex, ey, ms, col[0], col[1], col[2], flag);
@@ -799,7 +810,7 @@
     function vtx(px, py, u, v) {
       var nx = (px / 320 - 1) * tx, ny = (1 - py / 180) * ty;
       Vw.v(ox + B.r[0] * nx + B.u[0] * ny, oy + B.r[1] * nx + B.u[1] * ny, oz + B.r[2] * nx + B.u[2] * ny,
-        u, v, pg, p[0], p[1], 1, col[0], col[1], col[2], flag);
+        u, v, pg, p[0], p[1], reg && view.has[pg] ? 1 : 2, col[0], col[1], col[2], flag);
     }
     var x1 = x0 + pw, y1 = y0 + ph;
     vtx(x0, y1, u0, v1); vtx(x1, y1, u1, v1); vtx(x1, y0, u1, v0);
@@ -907,6 +918,7 @@
     gl.uniform3f(U.uBR, B.r[0], B.r[1], 0); gl.uniform3f(U.uBU, 0, 0, 1);
     var hl = Math.hypot(B.f[0], B.f[1]) || 1;
     gl.uniform3f(U.uBF, -B.f[0] / hl, -B.f[1] / hl, 0);
+    gl.uniform3fv(U.uNAvg, SPR_NAVG);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D_ARRAY, texArray);
     gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D_ARRAY, texNArray);
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D_ARRAY, spr.tex);
@@ -927,6 +939,7 @@
       var vw = SD.view.weapon;
       gl.uniform1i(U.uMode, 3); gl.uniform1f(U.uAlpha, vw.alpha == null ? 1 : Math.max(0, Math.min(1, vw.alpha)));
       gl.uniform1f(U.uSpec, view && view.normals ? VIEW_SPEC : 0);
+      gl.uniform3fv(U.uNAvg, VIEW_NAVG);
       gl.uniform3f(U.uBR, B.r[0], B.r[1], B.r[2]); gl.uniform3f(U.uBU, B.u[0], B.u[1], B.u[2]); gl.uniform3f(U.uBF, -B.f[0], -B.f[1], -B.f[2]);
       if (view) {
         gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D_ARRAY, view.tex);
@@ -1020,7 +1033,7 @@
       if (!gl) throw new Error('WebGL2 is not available');
       E.gl = gl;
       prog = compile(VS, FS);
-      ['uVP', 'uTex', 'uTexN', 'uSpr', 'uSprN', 'uMask', 'uMode', 'uNumLights', 'uAlpha', 'uSpec', 'uBR', 'uBU', 'uBF', 'uLPos', 'uLCol', 'uLExt', 'uCam', 'uFogCol', 'uFogDen', 'uGrid', 'uFlags']
+      ['uVP', 'uTex', 'uTexN', 'uSpr', 'uSprN', 'uMask', 'uMode', 'uNumLights', 'uAlpha', 'uSpec', 'uBR', 'uBU', 'uBF', 'uNAvg', 'uLPos', 'uLCol', 'uLExt', 'uCam', 'uFogCol', 'uFogDen', 'uGrid', 'uFlags']
         .forEach(function (n) { U[n] = gl.getUniformLocation(prog, n); });
       gl.useProgram(prog);
       gl.uniform1i(U.uTex, 0); gl.uniform1i(U.uSpr, 1); gl.uniform1i(U.uMask, 2); gl.uniform1i(U.uFlags, 3); gl.uniform1i(U.uTexN, 4); gl.uniform1i(U.uSprN, 5);

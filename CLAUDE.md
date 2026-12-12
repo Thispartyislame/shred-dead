@@ -105,7 +105,7 @@ Every shot is a **note in the key of the level's song**, so firing plays along w
 ### Power-ups (ROTT-style goofy modes, each lasts a short time)
 **Encore** (invincible, every power doubled, crowd chants), **Hair Metal Mode** (giant hair, every shot
 is a screaming solo), **Unplugged** (silent stealth, enemies lose track), **Feedback** (shots ricochet), **Djent Mode** (Steve's idea: you
-pull out a glossy white eight-string extended-range guitar for 15 s; every shot becomes a low palm-muted chug
+pull out a glossy white eight-string extended-range guitar with two black humbuckers for 15 s; every shot becomes a low palm-muted chug
 doing extra damage (about double), with a floor-shaking hit; own body and headstock design, no brand names).
 
 ### Enemy roster (monster parodies of guitar-player types, with goofy invented names)

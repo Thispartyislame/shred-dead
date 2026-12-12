@@ -111,6 +111,11 @@ def body(rig, j, d, m, skip=()):
 def face(rig, j, d, eye='#ffffff', pupil='#140c1c', mouth='#2a0a14', spread=0.042, eye_r=0.024, eye_z=0.02,
          mouth_w=0.05, mouth_h=0.018, mouth_z=-0.045, grin=False, teeth=None, brows=None, droop=0.0, lids=None):
     """Big cartoon eyes and mouth on the front of the head (they must stay readable at ~16 px per head)."""
+    # cartoon-sized: features must read at ~16 px per head
+    eye_r *= 1.3
+    spread *= 1.1
+    mouth_w *= 1.3
+    mouth_h *= 1.4
     h = j['head']
     r = d['head']
     me, mp, mm = K.mat('eye_white', eye, rough=0.3), K.mat('pupil', pupil), K.mat('mouth', mouth)
@@ -118,7 +123,7 @@ def face(rig, j, d, eye='#ffffff', pupil='#140c1c', mouth='#2a0a14', spread=0.04
     for side in (1, -1):
         c = h + V((side * spread, -r * 0.86, eye_z))
         obs.append(K.ball('eye', c, (eye_r, eye_r * 0.6, eye_r * (1.15 - droop * 0.4)), me))
-        obs.append(K.ball('pupil', c + V((-side * eye_r * 0.15, -eye_r * 0.5, -eye_r * 0.1 - droop * 0.008)), eye_r * 0.5, mp))
+        obs.append(K.ball('pupil', c + V((-side * eye_r * 0.15, -eye_r * 0.5, -eye_r * 0.1 - droop * 0.008)), eye_r * 0.55, mp))
         if lids:
             obs.append(K.ball('lid', c + V((0, -0.002, eye_r * 0.45)), (eye_r * 1.12, eye_r * 0.7, eye_r * 0.65), K.mat('lid', lids)))
         if brows:

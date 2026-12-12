@@ -66,7 +66,7 @@ own designs, with no brand names, logos or model numbers.
 | Frag | **The Scooper** (black/grey metal distortion, "all mids scooped") | Explodes into a burst of razor treble that damages everything nearby; enemies hit lose their "mids" and fall apart. |
 
 ## Power-ups added for the campaign
-- **Djent Mode**: a glossy white eight-string pickup; for 15 s your instrument swaps for it in the view and every
+- **Djent Mode**: a glossy white eight-string with two black humbuckers; for 15 s your instrument swaps for it in the view and every
   shot is a low, chunky palm-muted chug doing about double damage, with screen shake on each hit. The Djentleman drops
   one when he dies. Our own body and headstock design (no brand names, logos or model look-alikes).
 

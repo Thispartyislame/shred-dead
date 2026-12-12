@@ -24,7 +24,7 @@ WEAPONS = ['old_faithful', 'twang_gun', 'low_end']
 CAM = {
     'pitch': 34.0,       # degrees looking down
     'fov': 84.0,         # horizontal field of view of the 640 px wide screen
-    'over': 32,          # extra pixels rendered on every side (bob/sway margin)
+    'over': 24,          # extra pixels rendered on every side (bob/sway margin)
     'w': 640, 'h': 360,
 }
 
@@ -61,9 +61,9 @@ def eye_dir(sx, sy, dist):
 # ------------------------------------------------------------------ shared palette
 def mats():
     return {
-        'leather': L.mat('leather', '#2b2a36', 0.45),
-        'leather_hi': L.mat('leather_seam', '#4a4860', 0.5),
-        'glove': L.mat('glove', '#33303e', 0.7),
+        'leather': L.mat('leather', '#1f1e26', 0.45),
+        'leather_hi': L.mat('leather_seam', '#3a3846', 0.5),
+        'glove': L.mat('glove', '#26232c', 0.7),
         'skin': L.mat('skin', '#e0a47a', 0.6),
         'nail': L.mat('nail', '#f0c8b0', 0.4),
         'chrome': L.mat('chrome', '#c8ccd8', 0.2, 1.0),
@@ -201,7 +201,7 @@ def fret_arm(inst, M, xh, P, chord):
     finger('fret_thumb', [(xh - 0.020, half * 0.9, zt - 0.026), (xh - 0.013, half + 0.010, zt - 0.006), (xh - 0.008, half + 0.008, zt + 0.012)],
            0.0105, M, arm, glove_upto=0)
     wrist = Vector((xh - 0.060, -half * 0.4, zt - 0.060))
-    sleeve('fret_sleeve', wrist, wrist + Vector((-0.10, -0.06, -0.22)), wrist + Vector((-0.20, -0.02, -0.60)), M, arm)
+    sleeve('fret_sleeve', wrist, wrist + Vector((-0.10, -0.06, -0.22)), wrist + Vector((-0.30, -0.02, -0.95)), M, arm)
     L.sphere('fret_wrist', 0.03, M['glove'], arm, loc=wrist + Vector((0.012, 0, 0.008)), scale=(1.3, 1.0, 0.9), seg=12)
     return arm
 
@@ -224,7 +224,7 @@ def pick_arm(inst, M, xp, zs, P):
                   loc=o(0.008, -0.030, 0.012), rot=(math.radians(70), 0, math.radians(-10)))
     wrist = o(-0.070, 0.050, 0.058)
     elbow = Vector(P['elbow']) - pivot
-    sleeve('pick_sleeve', wrist, elbow, elbow + (elbow - wrist).normalized() * 0.35, M, arm, r=0.031, studs=True)
+    sleeve('pick_sleeve', wrist, elbow, elbow + (elbow - wrist).normalized() * 0.70, M, arm, r=0.031, studs=True)
     L.sphere('pick_wrist', 0.031, M['glove'], arm, loc=wrist + o(0.016, -0.004, 0.0), scale=(1.3, 1.1, 0.9), seg=12)
     return arm
 
@@ -239,14 +239,13 @@ def body_guitar_outline():
 def build_old_faithful(M):
     inst = L.empty('Instrument')
     P = dict(name='of', xj=0.075, xn=0.56, xb=-0.105, wb=0.056, wn=0.043, zt=0.031, frets=21, strings=6,
-             spread_b=0.026, spread_n=0.018, neck_col='#d9a35c', board_col='#4a2a1c', head_col='#d9a35c',
+             spread_b=0.026, spread_n=0.018, neck_col='#b06a2a', board_col='#2a1610', head_col='#b06a2a',
              string_r=[0.0013, 0.0012, 0.0011, 0.0010, 0.0009, 0.0009], elbow=(-0.22, 0.21, -0.03))
-    red = L.mat('of_body', '#c8202a', 0.35)
+    red = L.mat('of_body', '#c41c26', 0.35)
     L.slab('body', body_guitar_outline(), 0.044, 0.011, red, inst)
-    guard = L.mat('of_guard', '#f1ecdc', 0.35)
-    gp = L.chaikin([(-0.20, 0.06), (-0.17, 0.10), (-0.08, 0.115), (0.02, 0.095), (0.09, 0.105), (0.13, 0.075), (0.125, 0.032),
-                    (0.075, 0.032), (0.075, -0.034), (0.10, -0.06), (0.09, -0.095), (0.02, -0.11), (-0.06, -0.13), (-0.14, -0.12),
-                    (-0.13, -0.06), (-0.16, -0.02), (-0.20, 0.02)], 3)
+    guard = L.mat('of_guard', '#d9caa0', 0.35)
+    gp = L.chaikin([(-0.115, 0.055), (-0.06, 0.062), (0.02, 0.055), (0.085, 0.060), (0.11, 0.040), (0.10, -0.045), (0.07, -0.062),
+                    (-0.02, -0.070), (-0.10, -0.068), (-0.125, -0.040), (-0.13, 0.02)], 3)
     L.slab('pickguard', gp, 0.0028, 0.0008, guard, inst, z0=0.022)
     # battered: bare wood worn through on the top edge where the arm rubs, chips on the horns, stickers
     wood = L.mat('of_wear', '#e3b57a', 0.8)
@@ -286,15 +285,15 @@ def build_old_faithful(M):
 def build_twang_gun(M):
     inst = L.empty('Instrument')
     P = dict(name='bj', xj=0.115, xn=0.62, xb=-0.045, wb=0.050, wn=0.036, zt=0.040, frets=22, strings=5,
-             spread_b=0.020, spread_n=0.015, neck_col='#8a4f2a', board_col='#3a2116', head_col='#8a4f2a',
+             spread_b=0.020, spread_n=0.015, neck_col='#7a4220', board_col='#2a1610', head_col='#7a4220',
              string_r=[0.0009, 0.0012, 0.0011, 0.0010, 0.0009], elbow=(-0.22, 0.21, -0.03),
              fifth=True, x_tail=-0.125, z_tail=0.036, z_bridge=0.050)
     R = 0.150
-    res = L.mat('bj_resonator', '#9a5a2c', 0.45)
+    res = L.mat('bj_resonator', '#8a4518', 0.45)
     L.slab('resonator', L.circle(R + 0.010, 64), 0.050, 0.016, res, inst, z0=-0.040)
     L.slab('resonator_inlay', L.circle(R + 0.006, 64), 0.003, 0.001, L.mat('bj_inlay', '#e9c46a', 0.4), inst, z0=-0.002)
     L.slab('flange', L.circle(R + 0.004, 64), 0.014, 0.005, M['chrome'], inst, z0=0.010)
-    head = L.mat('bj_head', '#f1ead6', 0.7)
+    head = L.mat('bj_head', '#e2d6b4', 0.7)
     hoop = [((R - 0.006) * math.cos(math.radians(a)), (R - 0.006) * math.sin(math.radians(a)), 0.0352) for a in range(0, 368, 8)]
     L.tube('tension_hoop', hoop, 0.0048, M['chrome'], inst, sides=8)
     L.slab('drum_head', L.circle(R - 0.010, 64), 0.006, 0.0015, head, inst, z0=0.030)
@@ -338,14 +337,14 @@ def build_twang_gun(M):
 def build_low_end(M):
     inst = L.empty('Instrument')
     P = dict(name='bs', xj=0.105, xn=0.80, xb=-0.135, wb=0.064, wn=0.046, zt=0.033, frets=20, strings=4,
-             spread_b=0.029, spread_n=0.019, neck_col='#e0b070', board_col='#3a2418', head_col='#e0b070',
+             spread_b=0.029, spread_n=0.019, neck_col='#a8642a', board_col='#2a1610', head_col='#a8642a',
              string_r=[0.0024, 0.0021, 0.0018, 0.0016], elbow=(-0.24, 0.22, -0.03), head_len=0.21)
     body = L.mat('bs_body', '#5b34a8', 0.3)
     pts = [(-0.27, 0), (-0.258, 0.105), (-0.20, 0.172), (-0.10, 0.178), (-0.02, 0.146), (0.04, 0.152), (0.13, 0.170), (0.215, 0.150),
            (0.232, 0.118), (0.205, 0.090), (0.150, 0.070), (0.150, 0.034), (0.150, -0.034), (0.158, -0.070), (0.180, -0.100),
            (0.178, -0.130), (0.130, -0.156), (0.05, -0.160), (-0.02, -0.150), (-0.10, -0.180), (-0.205, -0.175), (-0.258, -0.110)]
     L.slab('body', L.chaikin(pts, 3), 0.046, 0.012, body, inst)
-    guard = L.mat('bs_guard', '#f2efe6', 0.35)
+    guard = L.mat('bs_guard', '#1c1a22', 0.35)
     gp = L.chaikin([(-0.06, 0.12), (0.03, 0.105), (0.11, 0.12), (0.15, 0.09), (0.148, 0.036), (0.10, 0.036), (0.10, -0.04), (0.13, -0.075),
                     (0.11, -0.115), (0.02, -0.125), (-0.06, -0.14), (-0.075, -0.06), (-0.05, -0.0), (-0.075, 0.06)], 3)
     L.slab('pickguard', gp, 0.0028, 0.0008, guard, inst, z0=0.023)
@@ -377,9 +376,9 @@ BUILDERS = {'old_faithful': build_old_faithful, 'twang_gun': build_twang_gun, 'l
 # A pose places the instrument body centre at a world point with the neck along `neck` and the top facing `top`.
 # Rest pose: hanging on the strap at the waist, right of centre, neck up-left; top tilted up toward your eyes.
 POSES = {
-    'old_faithful': dict(c=(0.19, 0.35, -0.38), neck=(-1.0, 0.20, 0.0), top=(0.0, -0.10, 1.0)),
-    'twang_gun':    dict(c=(0.20, 0.38, -0.40), neck=(-1.0, 0.20, 0.0), top=(0.0, -0.10, 1.0)),
-    'low_end':      dict(c=(0.22, 0.40, -0.42), neck=(-1.0, 0.20, 0.0), top=(0.0, -0.10, 1.0)),
+    'old_faithful': dict(c=(0.31, 0.38, -0.42), neck=(-1.0, 0.24, 0.03), top=(0.0, -0.10, 1.0)),
+    'twang_gun':    dict(c=(0.31, 0.38, -0.42), neck=(-1.0, 0.24, 0.03), top=(0.0, -0.10, 1.0)),
+    'low_end':      dict(c=(0.33, 0.40, -0.44), neck=(-1.0, 0.24, 0.03), top=(0.0, -0.10, 1.0)),
 }
 
 def pose_matrix(c, neck, top):
@@ -390,8 +389,14 @@ def rotate_about(m, axis, deg, pivot):
     T = Matrix.Translation(Vector(pivot))
     return T @ R @ T.inverted() @ m
 
+# Every pose is pushed this many times further from the eyes along its own line of sight: same place on screen,
+# 1/DIST the size (raise it to make the instruments smaller, lower it to make them bigger).
+DIST = 1.5
+
 def key_matrix(obj, frame, m):
     obj.rotation_mode = 'QUATERNION'
+    m = m.copy()
+    m.translation = m.translation * DIST
     obj.matrix_world = m
     obj.keyframe_insert('location', frame=frame)
     obj.keyframe_insert('rotation_quaternion', frame=frame)

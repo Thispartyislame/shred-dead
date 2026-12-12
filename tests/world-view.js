@@ -74,7 +74,9 @@ module.exports = async function () {
       check(blocked === 0, `${w}/${k} covers the crosshair area`);
       check(f.sy < 320 - 60, `${w}/${k} does not rise far enough above the HUD bar (top at ${f.sy})`);
       check(f.sy >= 110, `${w}/${k} reaches too high (top at ${f.sy}); stray pixels?`);
-      check(f.sx + c.width >= 640 + 16 && f.sy + c.height >= 360 + 16, `${w}/${k} must run off the right and bottom edges (sway margin)`);
+      check(f.sx + c.width >= 640 + 16, `${w}/${k} must run off the right edge (sway margin)`);
+      check(f.sy + c.height >= 340, `${w}/${k} must reach down under the HUD bar (bob margin)`);
+      check(f.sy >= 360 * 0.55 - 4, `${w}/${k}: the upper 55% of the screen must stay clear (top at ${f.sy})`);
     }
   }
 

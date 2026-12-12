@@ -247,14 +247,14 @@ def strummer_actions(rig, walk_style='strut', att=None, pain=None, death=None, d
 def grunge():
     d = dict(H.DIMS, hip=0.43, thigh=0.2, shin=0.2, torso=0.3, limb=0.045, arm=0.038, chest=(0.135, 0.09, 0.115),
              belly=(0.115, 0.08, 0.085), head=0.1, hand=0.045, boot=(0.05, 0.08, 0.042))
-    skin = K.mat('zombie_skin', '#86b04e', rough=0.7, pattern='noise', color2='#6e9038', scale=18)
+    skin = K.mat('zombie_skin', '#a4d85c', rough=0.7, pattern='noise', color2='#84b848', scale=18)
     m = {'skin': skin, 'head': skin,
-         'shirt': K.mat('flannel', '#c03028', rough=0.9, pattern='plaid', color2='#3a1010', scale=16),
-         'belly': K.mat('tee_grey', '#5a5a6a', rough=0.9),
-         'sleeve': K.mat('flannel', '#c03028'), 'fore': K.mat('flannel', '#c03028'),
-         'pants': K.mat('jeans', '#4a6aa0', rough=0.9, pattern='noise', color2='#3a5684', scale=20),
-         'boot': K.mat('sneaker', '#2a2a34', rough=0.8)}
-    gbody = K.mat('grunge_guitar', '#3aa08e', rough=0.4, pattern='noise', color2='#2a7064', scale=12)
+         'shirt': K.mat('flannel', '#f04838', rough=0.9, pattern='plaid', color2='#7a1c18', scale=16),
+         'belly': K.mat('tee_grey', '#9a9aae', rough=0.9),
+         'sleeve': K.mat('flannel', '#f04838'), 'fore': K.mat('flannel', '#f04838'),
+         'pants': K.mat('jeans', '#6a92d8', rough=0.9, pattern='noise', color2='#5078b8', scale=20),
+         'boot': K.mat('sneaker', '#e8e4f0', rough=0.8)}
+    gbody = K.mat('grunge_guitar', '#4ad8b8', rough=0.4, pattern='noise', color2='#30a088', scale=12)
     gobs, gi = H.guitar('jag', 'offset', gbody, at=(-0.03, -0.11, 0.38), ang=18, guard=K.mat('tortoise', '#7a3a14', pattern='noise', color2='#3a1a08', scale=40))
     rig, j = H.make_rig(d, {'at': gi['at'], 'dir': gi['dir'], 'handL': gi['fret'], 'handR': gi['pick']})
     H.body(rig, j, d, m)
@@ -270,14 +270,14 @@ def grunge():
         R.attach(K.ball('sole.' + s, j['ankle' + s] + V((0, -0.035, -0.03)), (0.052, 0.082, 0.016), K.mat('sole', '#d8d4dc')), rig, 'foot.' + s)
     # beanie and long greasy hair hanging in front of the face (one eye peeks through)
     h = j['head']
-    hair = K.mat('grunge_hair', '#6a4424', rough=0.9, pattern='noise', color2='#4a2e18', scale=40)
+    hair = K.mat('grunge_hair', '#a06a34', rough=0.9, pattern='noise', color2='#7a4e24', scale=40)
     # greasy curtains from under the beanie down past the shoulders; a lock hangs over one eye
     sph = [(h + V((0.092, 0.01, -0.03)), (0.045, 0.07, 0.1)), (h + V((-0.092, 0.01, -0.03)), (0.045, 0.07, 0.1)),
            (h + V((0.1, 0.02, -0.13)), (0.05, 0.06, 0.08)), (h + V((-0.1, 0.02, -0.13)), (0.05, 0.06, 0.08)),
            (h + V((0, 0.07, -0.04)), (0.1, 0.05, 0.12)), (h + V((0, 0.07, -0.15)), (0.11, 0.05, 0.08)),
            (h + V((-0.05, -0.08, -0.02)), (0.035, 0.025, 0.075))]
     R.attach(K.blobs('hair', sph, hair, resolution=0.012), rig, 'head')
-    beanie = K.mat('beanie', '#2e3a62', rough=0.95, pattern='stripes', color2='#26304e', scale=70)
+    beanie = K.mat('beanie', '#3e5aa0', rough=0.95, pattern='stripes', color2='#30487e', scale=70)
     R.attach(K.ball('beanie', h + V((0, 0.005, 0.045)), (0.108, 0.106, 0.09), beanie), rig, 'head')
     R.attach(K.cyl('beanie_cuff', h + V((0, 0.005, 0.03)), 0.112, 0.04, beanie, segs=20), rig, 'head')
     H.face(rig, j, d, spread=0.04, eye_r=0.022, eye='#f0f0c0', pupil='#a01010', eye_z=0.012, mouth_w=0.04, mouth_h=0.028,
@@ -320,11 +320,11 @@ def grunge():
 def blues():
     d = dict(H.DIMS, hip=0.44, thigh=0.21, shin=0.21, torso=0.31, limb=0.042, arm=0.036, chest=(0.13, 0.085, 0.115),
              belly=(0.115, 0.08, 0.085), head=0.098, boot=(0.048, 0.08, 0.035))
-    skin = K.mat('ghoul_skin', '#5a86c8', rough=0.6)
-    suit = K.mat('blues_suit', '#2e2446', rough=0.7, pattern='stripes', color2='#3a3058', scale=30)
+    skin = K.mat('ghoul_skin', '#7ab4ff', rough=0.6)
+    suit = K.mat('blues_suit', '#5a4892', rough=0.7, pattern='stripes', color2='#7a66b8', scale=30)
     m = {'skin': skin, 'shirt': suit, 'belly': suit, 'sleeve': suit, 'fore': suit, 'pants': suit,
          'boot': K.mat('spats', '#f0ece4', rough=0.4)}
-    sun = K.mat('sunburst', '#c0601c', rough=0.3, pattern='burst', colors=['#f0b040', '#e08a28', '#a03c10', '#3a1004'])
+    sun = K.mat('sunburst', '#c0601c', rough=0.3, pattern='burst', colors=['#ffd060', '#f8a038', '#d06020', '#7a2a0c'])
     def fholes(name, sc, th):
         fm = K.mat('fhole', '#140c1c')
         return [K.slab(name + '_f', [(-0.02, 0.005), (0.04, 0.012), (0.04, 0.0), (-0.02, -0.006)], 0.004, fm, plane='XZ',
@@ -341,7 +341,7 @@ def blues():
     for s in 'LR':
         R.attach(K.ball('toecap.' + s, j['ankle' + s] + V((0, -0.06, -0.012)), (0.044, 0.04, 0.03), K.mat('shoe_black', '#1a1420', rough=0.2)), rig, 'foot.' + s)
     h = j['head']
-    felt = K.mat('fedora', '#1a1622', rough=0.8)
+    felt = K.mat('fedora', '#2a2436', rough=0.8)
     hat = extra_bone(rig, 'hat', h + V((0, 0, d['head'] * 0.75)), h + V((0, 0, 0.2)), 'head')
     fedora(rig, hat, h + V((0, 0, d['head'] * 0.78)), felt, K.mat('hat_band', '#c02828'))
     H.face(rig, j, d, spread=0.04, eye_r=0.022, eye='#f4f4ff', pupil='#140c1c', eye_z=0.005, mouth_w=0.035, mouth_h=0.012,
@@ -452,7 +452,7 @@ def lefty():
     d = dict(H.DIMS, hip=0.6, hipw=0.1, thigh=0.28, shin=0.28, foot=0.14, torso=0.46, sh=0.25, upper=0.22, fore=0.21,
              limb=0.07, arm=0.062, hand=0.075, head=0.16, neck=0.03, chest=(0.25, 0.16, 0.19), belly=(0.2, 0.14, 0.13),
              pelvis=(0.155, 0.11, 0.1), boot=(0.075, 0.12, 0.06))
-    skin = K.mat('devil_skin', '#e0402e', rough=0.45)
+    skin = K.mat('devil_skin', '#ff4a34', rough=0.45)
     jacket = K.mat('lefty_jacket', '#8a62c0', rough=0.6)
     shirt = K.mat('psychedelic', '#ff4040', rough=0.5, pattern='swirl', scale=3.5,
                   colors=['#ff4040', '#ffb030', '#f8f040', '#40d060', '#40a0ff', '#a050ff'])
@@ -460,8 +460,8 @@ def lefty():
          'pants': K.mat('lefty_pants', '#6a4a98', rough=0.6, pattern='hstripes', color2='#9a78c8', scale=14),
          'boot': K.mat('lefty_boots', '#22222a', rough=0.3)}
     strat = K.mat('lefty_strat', '#f4f0f8', rough=0.3, pattern='dots', color2='#141418', scale=9)
-    fire = K.emissive('fire_orange', '#ff7a1a', 1.0)
-    fire2 = K.emissive('fire_yellow', '#ffd040', 1.0)
+    fire = K.emissive('fire_orange', '#ff8a1e', 1.6)
+    fire2 = K.emissive('fire_yellow', '#ffe060', 1.6)
 
     def guitar_flames(name, sc, th):
         return [K.blobs(name + '_fl', [((-0.08, -0.04, 0.08), 0.045), ((-0.13, -0.04, 0.03), 0.04), ((-0.03, -0.04, 0.1), 0.035),

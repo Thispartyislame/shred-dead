@@ -19,8 +19,9 @@ import vmlib as L
 
 WEAPONS = ['old_faithful', 'twang_gun', 'low_end']
 K = 3                     # supersampling factor
-NORMALS = 64              # normal directions per instrument
-PALETTE = 28              # k-means shades per instrument (plus one colour per material)
+NORMAL_STEP = 8           # normal x/y quantised to 1/8
+CROP_BOTTOM = 346         # screen rows below this are always under the HUD bar
+PALETTE = 20              # k-means shades per instrument (plus one colour per material)
 OUTLINE = np.array([20, 12, 28], np.float32) / 255.0   # #140c1c, same ink as the rest of the game
 LIGHT = np.array([-0.35, 0.55, 0.75]); LIGHT /= np.linalg.norm(LIGHT)
 TMP = os.path.join(os.environ.get('TMPDIR', '/tmp'), 'sd_vm_render')
@@ -254,8 +255,6 @@ def render_weapon(weapon, only=None, keep_raw=None):
     fixed.append(lin2srgb(OUTLINE))
     pal = np.concatenate([np.array(fixed), kmeans(np.concatenate([c[m] for (_, c, _, m) in frames]), PALETTE)])
     # normals get a limited set too (chunky facets like hand-shaded pixel art; also keeps the PNGs small)
-    npal = kmeans(np.concatenate([n[m] for (_, _, n, m) in frames]), NORMALS)
-    npal /= np.linalg.norm(npal, axis=-1, keepdims=True)
     prot = L.load_protect()
     outdir = os.path.join(L.ART, 'view', weapon)
     os.makedirs(outdir, exist_ok=True)
@@ -268,7 +267,14 @@ def render_weapon(weapon, only=None, keep_raw=None):
     kept = 0
     for name, c, n, mask in frames:
         c = quantize(c, pal)
-        n = quantize(n, npal)
+        # normals in 1/NORMAL_STEP steps of x and y (z from unit length), like the sprites: chunky facets, small PNGs
+        q = np.round(n[..., :2] * NORMAL_STEP) / NORMAL_STEP
+        z = np.sqrt(np.clip(1 - (q ** 2).sum(-1), 0, 1))
+        n = np.concatenate([q, z[..., None]], -1)
+        n /= np.maximum(np.linalg.norm(n, axis=-1, keepdims=True), 1e-6)
+        # nothing below the HUD bar (bottom 40 px) can be seen even with the HUD's bob: drop it
+        mask = mask.copy()
+        mask[over + CROP_BOTTOM:] = False
         ys, xs = np.nonzero(mask)
         y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
         rgba = np.zeros(mask.shape + (4,), np.uint8)
