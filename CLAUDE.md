@@ -115,6 +115,22 @@ is a screaming solo), **Unplugged** (silent stealth, enemies lose track), **Feed
 - **Surf Ghoul**: reverb-drenched; projectiles echo (each shot repeats twice).
 - **The Burning Lefty** (level 1 boss): plays upside-down and left-handed, sets his guitar on
   fire; flame waves and summons smaller monsters.
+**Next enemy batch (design, not built yet): extreme guitar-culture archetypes taken to the next level.**
+Rule: parody the *type* (technique, gear, scene clichés), never a real, identifiable player; no lookalikes, no
+names bent from real names.
+- **Count Arpeggio** (mini-boss, replaces the Neoclassical Wizard): towering caped sweep-picker on a marble
+  pedestal; fires spiralling arpeggio bullet-hell, summons a harpsichord choir; his cape is made of sheet music.
+- **Captain Pinch Harmonic**: hard-rock brute whose every attack ends in an ear-splitting squeal; squeals stun.
+- **The Djentleman**: tiny vest, eight-string guitar longer than he is; floor-shaking palm-muted chugs in odd meters
+  (ground shockwaves you jump over).
+- **Lord Wahrlock**: thrash demon with a giant wah pedal for a foot; shots wobble and change speed with his rocking.
+- **Sir Licks-a-Lot**: smooth crooner in a silk shirt; slow sweet licks make you "swoon" (brief slow-down, pink haze).
+- **Tone Snob**: boutique-blues purist; throws pedals at you, sneers at your amp, heals near his vintage amp.
+- **The Faceless Virtuoso**: masked mystery shredder; glitches, teleports mid-solo, leaves decoy afterimages.
+- **Funk Machine**: tight-groove rhythm player; perfectly timed sixteenth-note bursts that lock to the band's beat.
+- **Doom Drone Monk**: hooded, robed, amp-wall altar; one note held forever, a slowly growing sludge field.
+- **Gear Acquisition Syndrome** (boss): a heap of every pedal, amp and guitar ever bought, cables for limbs; spawns
+  pedal minions, each phase plugs in a new effect (fuzz cloud, delay echoes, octave-down quakes).
 Each has walk, attack, pain and a goofy death (explodes into picks, deflates, melts into a puddle
 of hairspray).
 
@@ -351,7 +367,8 @@ calls `SD.engine.applySettings` if present). The **ui owns the pause key**: noth
 ### C9. View model (build 2)
 - dev-audio-hud decides WHAT to show each frame (weapon, state, frame, bob, sway, raise/lower) and writes
   `SD.view.weapon = { key: '<weapon>/<state>_<frame>', dx, dy, scale, alpha }` (offset in 640x360 pixels from the
-  region's `sx, sy`). `SD.view.weapon = null` hides it (title, death, end).
+  region's `sx, sy`; `scale` is anchored at that top-left corner). `SD.view.weapon = null` hides it (title, death,
+  end). Optional states (`raise_*`) are only used when `SD.engine.hasView(key)` is true; a missing key draws magenta.
 - dev-engine draws it in WebGL after the world and before post: depth test off, lit per pixel with its normal map by
   the lights near the player (ambient + nearest lights, muzzle flash), so stage colours and the disco ball play over
   the instrument. The 2D `#hud` canvas keeps everything else (bar, text, crosshair).
