@@ -235,7 +235,7 @@ def pick_arm(inst, M, xp, zs, P):
                   loc=o(0.008, -0.030, 0.012), rot=(math.radians(70), 0, math.radians(-10)))
     wrist = o(-0.070, 0.050, 0.058)
     elbow = Vector(P['elbow']) - pivot
-    sleeve('pick_sleeve', wrist, elbow, elbow + (elbow - wrist).normalized() * 0.70, M, arm, r=0.031, studs=True)
+    sleeve('pick_sleeve', wrist, elbow, elbow + (elbow - wrist).normalized() * 1.5, M, arm, r=0.031, studs=True)
     L.sphere('pick_wrist', 0.031, M['glove'], arm, loc=wrist + o(0.016, -0.004, 0.0), scale=(1.3, 1.1, 0.9), seg=24)
     return arm
 
@@ -385,11 +385,12 @@ BUILDERS = {'old_faithful': build_old_faithful, 'twang_gun': build_twang_gun, 'l
 
 # ------------------------------------------------------------------ poses
 # A pose places the instrument body centre at a world point with the neck along `neck` and the top facing `top`.
-# Rest pose: hanging on the strap at the waist, right of centre, neck up-left; top tilted up toward your eyes.
+# Rest pose: hanging on the strap at the waist, right of centre, neck pointing left and slightly down (it stays below
+# y ~540 of 720 so close enemies stay visible); top tilted up toward your eyes.
 POSES = {
-    'old_faithful': dict(c=(0.31, 0.38, -0.42), neck=(-1.0, 0.20, -0.01), top=(0.0, -0.10, 1.0)),
-    'twang_gun':    dict(c=(0.31, 0.38, -0.42), neck=(-1.0, 0.20, -0.01), top=(0.0, -0.10, 1.0)),
-    'low_end':      dict(c=(0.33, 0.40, -0.44), neck=(-1.0, 0.20, -0.01), top=(0.0, -0.10, 1.0)),
+    'old_faithful': dict(c=(0.30, 0.36, -0.46), neck=(-1.0, 0.12, -0.08), top=(-0.15, -0.5, 1.0)),
+    'twang_gun':    dict(c=(0.30, 0.36, -0.46), neck=(-1.0, 0.12, -0.08), top=(-0.15, -0.5, 1.0)),
+    'low_end':      dict(c=(0.32, 0.38, -0.48), neck=(-1.0, 0.12, -0.08), top=(-0.15, -0.5, 1.0)),
 }
 
 def pose_matrix(c, neck, top):
@@ -402,7 +403,7 @@ def rotate_about(m, axis, deg, pivot):
 
 # Every pose is pushed this many times further from the eyes along its own line of sight: same place on screen,
 # 1/DIST the size (raise it to make the instruments smaller, lower it to make them bigger).
-DIST = 1.5
+DIST = 1.65
 
 def key_matrix(obj, frame, m):
     obj.rotation_mode = 'QUATERNION'
@@ -464,8 +465,8 @@ def animate(weapon, inst, P, strings, pick, fret, M):
     key(31, rotate_about(t(rest, (0.02, 0.0, -0.03)), (0, 1, 0), 5, chest)); key(33, rest)
     marks('bash', [23, 25, 27, 29, 31])
     # raise: comes up from below (raise_0 lowest; the last raise frame is the idle pose)
-    key(41, rotate_about(t(rest, (0.05, -0.02, -0.30)), (0, 1, 0), 18, chest))
-    key(43, rotate_about(t(rest, (0.02, -0.01, -0.12)), (0, 1, 0), 7, chest))
+    key(41, rotate_about(t(rest, (0.04, -0.02, -0.10)), (0, 1, 0), 14, chest))
+    key(43, rotate_about(t(rest, (0.02, -0.01, -0.045)), (0, 1, 0), 6, chest))
     key(45, rest)
     marks('raise', [41, 43, 45])
     sc.frame_start = 1

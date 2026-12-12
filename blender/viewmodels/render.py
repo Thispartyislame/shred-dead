@@ -237,6 +237,9 @@ def render_weapon(weapon, only=None):
         y0 = max(0, int((ys.min() - 2) * H / ph)); y1 = min(H, int((ys.max() + 3) * H / ph) + 1)
         x0 = max(0, int((xs.min() - 2) * W / pw)); x1 = min(W, int((xs.max() + 3) * W / pw) + 1)
         y1 = min(y1, over + CROP_BOTTOM)
+        if y1 - y0 < 8:
+            print('  %s %s: entirely under the HUD bar; move its pose up (not written)' % (weapon, mk.name))
+            continue
         border = (x0 / W, x1 / W, 1 - y1 / H, 1 - y0 / H)
         raw = {mode: render_pass(mode, os.path.join(TMP, '%s_%s.png' % (weapon, mode)), 100 * K, SAMPLES, border)
                [y0 * K:y1 * K, x0 * K:x1 * K] for mode in ('albedo', 'normal', 'rough')}
@@ -262,6 +265,7 @@ def render_weapon(weapon, only=None):
                 L.write_png(paths[s], img)
                 L.record(paths[s], prot)
             table[mk.name] = {'sx': int(x0 + cx0) - over, 'sy': int(y0 + cy0) - over, 'w': int(cx1 - cx0), 'h': int(cy1 - cy0)}
+            L.save_protect(prot)   # right away: an interrupted run must not leave files that look hand-made
         else:
             kept += 1
             print('  keep %s (changed by hand)' % L.rel(paths['']))

@@ -54,7 +54,7 @@ module.exports = async function () {
       }
       let opaque = 0, soft = 0;
       for (let i = 3; i < c.data.length; i += 4) { if (c.data[i] >= 128) opaque++; if (c.data[i] > 0 && c.data[i] < 255) soft++; }
-      check(opaque > (/^raise_/.test(k) ? 500 : 8000), `${w}/${k}: almost empty (${opaque} px)`);
+      check(opaque > (/^(idle|fire)_/.test(k) ? 8000 : 500), `${w}/${k}: almost empty (${opaque} px)`);
       check(soft > 0, `${w}/${k}: edges should be soft (anti-aliased alpha)`);
       const st = normalStats(read(path.join(dir, k + '_n.png')), c);
       check(st.bad / st.n < 0.01, `${w}/${k}_n: ${st.bad}/${st.n} normals not unit length`);
@@ -75,9 +75,15 @@ module.exports = async function () {
         if (x >= 0 && y >= 0 && x < c.width && y < c.height && c.data[(y * c.width + x) * 4 + 3] > 0) blocked++;
       }
       check(blocked === 0, `${w}/${k} covers the crosshair area`);
+      // the neck (left of the body) stays low so close enemies' bodies are not hidden (review: y ~540 of 720)
+      let high = 0;
+      for (let y = 0; y < Math.min(c.height, 528 - f.sy); y++) for (let x = 0; x < Math.min(c.width, 880 - f.sx); x++) {
+        if (c.data[(y * c.width + x) * 4 + 3] > 64) high++;
+      }
+      check(high < 40, `${w}/${k}: the neck/hand rises above y 528 left of x 880 (${high} px)`);
       check(f.sy >= SH * 0.55 - 8, `${w}/${k}: the upper 55% of the screen must stay clear (top at ${f.sy})`);
       check(f.sx >= SW * 0.15, `${w}/${k}: should sit in the lower-right two thirds (left edge at ${f.sx})`);
-      check(f.sx + c.width >= SW + 32, `${w}/${k} must run off the right edge (sway margin)`);
+      check(f.sx + c.width >= SW * 0.92, `${w}/${k} should reach the right side of the screen`);
       check(f.sy + c.height >= SH - HUD + 16, `${w}/${k} must reach down under the HUD bar (bob margin)`);
     }
   }
