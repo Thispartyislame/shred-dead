@@ -22,7 +22,7 @@ import vmlib as L
 
 WEAPONS = ['old_faithful', 'twang_gun', 'low_end']
 K = 2                     # render at 2x the 1280x720 reference
-SAMPLES = 4               # per render pixel (x4 render pixels per output pixel = 16)
+SAMPLES = 2               # per render pixel (x4 render pixels per output pixel = 8)
 CROP_BOTTOM = 692         # reference rows below this are always under the HUD bar (bottom 80 px), even with bob
 NORMAL_STEP = 64          # normal x/y quantised to 1/64 (invisible; helps compression)
 AO_DIST = 0.025           # metres
@@ -62,7 +62,7 @@ def setup_pass_nodes(m):
     nsrc = src('Normal')
     # (1) colour: base colour x softened AO, plus emission (the strum flash)
     col = N('ShaderNodeRGB', 'SD_base')
-    ao = N('ShaderNodeAmbientOcclusion', 'SD_ao', samples=16, only_local=False)
+    ao = N('ShaderNodeAmbientOcclusion', 'SD_ao', samples=6, only_local=False)
     ao.inputs['Distance'].default_value = AO_DIST
     if nsrc is not None:
         nt.links.new(nsrc, ao.inputs['Normal'])

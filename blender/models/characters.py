@@ -1,7 +1,9 @@
-# The band and the monsters: monster parodies of guitar-player TYPES (not real people), goofy and chunky.
-# Each build: proportions + materials + extra parts (hair, hats, guitar) on the shared humanoid (human.py),
-# then keyframed actions. Sprite frames are keyed 4 timeline frames apart (1, 5, 9, ...) so there is room to add
-# in-betweens in Blender; spec 'actions' lists which timeline frames become sprite frames.
+# The band and the monsters: parodies of guitar-player TYPES (never real people). Art bible: funny content, serious
+# rendering: realistic proportions (realbody.py: skinned body, PBR skin/cloth/lacquer, curve hair), the joke is in
+# the costume, the gear and the goofy deaths. Each build: proportions + materials + extra parts on the shared rig
+# (human.make_rig), then key poses 4 timeline frames apart; the sprite frames are sampled evenly between them
+# (art bible counts: idle 6, walk 8, attack 6, pain 3, death 10), so the in-betweens come for free and Steve can
+# add or move keys in Blender. scene["sd_sprite"]["actions"] lists the sampled timeline frames.
 import math
 
 import bpy
@@ -9,6 +11,7 @@ from mathutils import Vector
 
 from lib import kit as K, rig as R, scene as S
 from . import human as H
+from . import realbody as RB
 
 V = Vector
 STEP = 4
@@ -58,15 +61,33 @@ def P(root=None, rootr=None, roots=None, hips=None, spine=None, chest=None, head
     return p
 
 
-def act(rig, name, poses, ik_off=()):
-    """poses: list of P() dicts (one per sprite frame). ik_off: per frame, sides whose hands leave the guitar,
-    e.g. [(), ('L',), ('L', 'R')]."""
-    fr = frames(len(poses))
-    a = R.new_action(rig, name, fr)
-    for i, (f, p) in enumerate(zip(fr, poses)):
+COUNTS = {'idle': 6, 'walk': 8, 'attack': 6, 'pain': 3, 'death': 10, 'play': 8, 'hide': 4}
+LOOPS = {'idle', 'walk', 'play', 'hide'}
+PENDING = {'actions': {}, 'idle0': None}
+
+
+def act(rig, name, poses, ik_off=(), n=None, interp='BEZIER'):
+    """Key the poses 4 frames apart and sample `n` sprite frames over them. Loops get a closing key (= the first
+    pose) so the cycle is seamless; a single pain pose eases back to the first idle pose."""
+    poses = list(poses)
+    ik_off = list(ik_off) + [()] * (len(poses) + 2)
+    loop = name in LOOPS
+    if name == 'pain' and len(poses) == 1 and PENDING['idle0']:
+        poses = poses + [PENDING['idle0']]
+    if loop and len(poses) > 1:
+        poses = poses + [poses[0]]
+        ik_off = list(ik_off[:len(poses) - 1]) + [ik_off[0]]
+    keys = frames(len(poses))
+    a = R.new_action(rig, name, keys)
+    for i, (f, p) in enumerate(zip(keys, poses)):
         off = ik_off[i] if i < len(ik_off) else ()
         R.key(rig, f, p, influence={'forearm.%s/IK' % s: 0.0 for s in off})
-    R.set_interpolation(a, 'LINEAR')
+    R.set_interpolation(a, 'LINEAR' if name == 'walk' else interp)
+    fr = S.sample_frames(keys[0], keys[-1], n or COUNTS.get(name, 6), loop)
+    a['sd_frames'] = fr
+    PENDING['actions'][name] = fr
+    if name == 'idle':
+        PENDING['idle0'] = poses[0]
     return fr
 
 
@@ -83,21 +104,21 @@ def extra_bone(rig, name, head, tail, parent):
     return name
 
 
-def char_spec(frame, actions, palette=32, **kw):
-    d = {'frame': frame, 'ppu': 80, 'angles': 8, 'pitch': 0, 'palette': palette, 'rig': 'rig',
-         'actions': actions, 'lines': 0.05}
+def char_spec(frame=None, actions=None, palette=None, **kw):
+    """Remember the render settings; build() writes them once the actions exist (frame size is measured)."""
+    d = {'ppu': 160, 'angles': 8, 'pitch': 0, 'rig': 'rig'}
     d.update(kw)
-    S.set_spec(d)
+    PENDING['spec'] = d
 
 
 def picks_pile(rig, bone, at, n=7, seed=3, spread=0.16):
     """A little heap of guitar picks (goofy gibs) attached to a bone, for death frames."""
     import random
     rnd = random.Random(seed)
-    cols = ['#ff88c8', '#fff070', '#90f0ff', '#a0ff90', '#ffffff']
+    cols = ['#ff2e88', '#ffd400', '#20e0ff', '#b44cff', '#f0ece4']
     obs = []
     for i in range(n):
-        m = K.mat('pick_%d' % (i % len(cols)), cols[i % len(cols)], rough=0.3)
+        m = K.mat('pick_%d' % (i % len(cols)), cols[i % len(cols)], rough=0.2, coat=0.6)
         a = rnd.uniform(0, 2 * math.pi)
         r = rnd.uniform(0.03, spread)
         c = V(at) + V((math.cos(a) * r, math.sin(a) * r * 0.6, 0.012 + rnd.uniform(0, 0.03)))
@@ -108,60 +129,76 @@ def picks_pile(rig, bone, at, n=7, seed=3, spread=0.16):
 
 
 # ================================================================== Hair Metal Shredder
+def outfit(j, d, pants='pants', shirt='shirt', sleeve='skin', fore=None, hand='skin', boot='boot', boot_top=None,
+           front=None, waist=0.07):
+    """Material region of the skinned body: bone + height (+ face centre) -> material key.
+    front = (half width, key): a strip down the chest front (open vest, tee under a flannel, shirt and tie)."""
+    H = d['H']
+    belt = j['pelvis'].z + waist * H
+    fore = fore or sleeve
+
+    def region(bone, z, c):
+        if bone.startswith('foot') or (boot_top is not None and z < boot_top and bone.startswith(('shin', 'foot'))):
+            return boot
+        if bone.startswith(('thigh', 'shin')) or bone == 'hips' or (bone == 'spine' and z < belt):
+            return pants
+        if bone in ('spine', 'chest'):
+            if front and c.y < 0 and abs(c.x) < front[0] * H and z < j['neck'].z - 0.01 * H:
+                return front[1]
+            return shirt
+        if bone.startswith('upperarm'):
+            return sleeve
+        if bone.startswith('forearm'):
+            return fore
+        if bone.startswith('hand'):
+            return hand
+        return 'skin'
+    return region
+
+
 def shredder():
-    d = dict(H.DIMS, hip=0.45, thigh=0.21, shin=0.21, limb=0.036, torso=0.29, chest=(0.12, 0.08, 0.1),
-             belly=(0.09, 0.065, 0.075), pelvis=(0.095, 0.07, 0.07), boot=(0.048, 0.07, 0.05), head=0.095)
+    d = RB.dims(0.95, build=0.9)
+    skin = K.mat('shred_skin', '#b8a0cc', rough=0.45, ss=0.15, rough_var=0.12)
     m = {
-        'skin': K.mat('shred_skin', '#9a78c0', rough=0.5),
-        'shirt': K.mat('shred_vest', '#2a2236', rough=0.35),
-        'belly': K.mat('shred_skin', '#9a78c0'),
-        'sleeve': K.mat('shred_skin', '#9a78c0'),
-        'pants': K.mat('spandex', '#ff4aa8', rough=0.25, pattern='hstripes', color2='#fff0f8', scale=22),
-        'boot': K.mat('shred_boots', '#f4f0ff', rough=0.3),
+        'skin': skin,
+        'shirt': K.mat('shred_vest', '#1c1a1e', rough=0.3, bump=0.25, bump_scale=300, grime=0.15),
+        'pants': K.mat('spandex', '#ff2e88', rough=0.25, pattern='hstripes', color2='#f2ecf0', scale=26, bump=0.05),
+        'boot': K.mat('shred_boots', '#ece8f0', rough=0.22, coat=0.4, grime=0.12),
+        'brow': K.mat('brow_blonde', '#b08a30', rough=0.6),
+        'lips': K.mat('shred_lips', '#8a4060', rough=0.35, ss=0.1),
     }
-    vbody = K.mat('shred_vguitar', '#ff3a8c', rough=0.2)
-    gobs, gi = H.guitar('vguitar', 'v', vbody, at=(-0.02, -0.11, 0.47), ang=28, guard=K.mat('v_guard', '#1a1420'),
-                        neck_len=0.34)
+    vbody = K.mat('shred_vguitar', '#ff2e88', rough=0.12, coat=1.0)
+    gobs, gi = H.guitar('vguitar', 'v', vbody, at=(-0.02, -0.11, 0.5), ang=28, guard=K.mat('v_guard', '#121014', rough=0.3, coat=0.5),
+                        neck_len=0.36)
     rig, j = H.make_rig(d, {'at': gi['at'], 'dir': gi['dir'], 'handL': gi['fret'], 'handR': gi['pick']})
-    o = H.body(rig, j, d, m)
+    RB.body(rig, j, d, m, outfit(j, d, shirt='shirt', sleeve='skin', boot_top=j['kneeL'].z + 0.02, front=(0.035, 'skin')))
+    RB.head(rig, j, d, m, open_mouth=0.7)
     for g in gobs:
         R.attach(g, rig, 'guitar')
-    # spandex knee-high boots
+    # wrist bands and a studded belt
+    band = K.mat('shred_band', '#ffd400', rough=0.4, bump=0.2)
     for s in 'LR':
-        b = K.capsule('bootleg.' + s, j['knee' + s] - V((0, 0, 0.06)), j['ankle' + s], d['limb'] * 1.25, d['limb'] * 1.2, m['boot'])
-        R.attach(b, rig, 'shin.' + s)
-    # wrist bands and a bullet belt
-    band = K.mat('shred_band', '#fff070', rough=0.3)
-    for s in 'LR':
-        R.attach(K.cyl('wband.' + s, j['wrist' + s] + (j['elbow' + s] - j['wrist' + s]) * 0.2, d['arm'] * 1.15, 0.03, band,
-                       rot=(0, 0, 0)), rig, 'forearm.' + s)
-    R.attach(K.cyl('belt', j['pelvis'] + V((0, 0, 0.045)), 0.1, 0.03, K.mat('belt_studs', '#c8d0dc', rough=0.2, pattern='checker', color2='#22222a', scale=40)), rig, 'hips')
-    # THE HAIR: a giant hairsprayed poof, wider than the shoulders
+        R.attach(K.cyl('wband.' + s, j['wrist' + s] + (j['elbow' + s] - j['wrist' + s]) * 0.15, 0.024, 0.03, band), rig, 'forearm.' + s)
+    R.attach(K.cyl('belt', j['pelvis'] + V((0, 0, 0.06)), 0.088, 0.025, K.mat('belt_leather', '#141214', rough=0.35, bump=0.2)), rig, 'hips')
+    for k in range(10):
+        a_ = math.radians(36 * k)
+        R.attach(K.ball('stud', j['pelvis'] + V((math.cos(a_) * 0.09, math.sin(a_) * 0.075, 0.06)), 0.006, K.mat('chrome', '#c8d0dc', rough=0.2, metal=1.0)), rig, 'hips')
+    # THE HAIR: a giant hairsprayed blonde mane (real curves; comb it in Sculpt mode)
     hb = extra_bone(rig, 'hair', j['head'], j['head'] + V((0, 0, 0.12)), 'head')
-    hair = K.mat('hair_blonde', '#ffd84a', rough=0.7, pattern='noise', color2='#e0a820', scale=28)
-    h = j['head']
-    # a mane: crown and sides puffed out, the face left clear, falling past the shoulders at the back
-    sph = [(h + V((0, 0.035, 0.075)), 0.115), (h + V((0.11, 0.03, 0.03)), 0.095), (h + V((-0.11, 0.03, 0.03)), 0.095),
-           (h + V((0.14, 0.04, -0.07)), 0.08), (h + V((-0.14, 0.04, -0.07)), 0.08), (h + V((0, 0.08, -0.04)), 0.11),
-           (h + V((0.07, -0.03, 0.11)), 0.06), (h + V((-0.07, -0.03, 0.11)), 0.06), (h + V((0, -0.05, 0.115)), 0.055),
-           (h + V((0.15, 0.06, -0.16)), 0.06), (h + V((-0.15, 0.06, -0.16)), 0.06), (h + V((0, 0.09, -0.15)), 0.08),
-           (h + V((0.06, 0.02, 0.17)), 0.05), (h + V((-0.05, 0.03, 0.17)), 0.05), (h + V((0.0, -0.02, 0.18)), 0.04)]
-    R.attach(K.blobs('hair', sph, hair, resolution=0.012), rig, hb)
-    # face: wide grin, wild eyes, little headband
-    H.face(rig, j, d, spread=0.04, eye_r=0.022, eye_z=0.015, mouth_w=0.045, mouth_h=0.022, mouth_z=-0.045, grin=True,
-           teeth='#ffffff', brows='#c89820')
-    R.attach(K.cyl('headband', j['head'] + V((0, 0, 0.045)), d['head'] * 1.0, 0.025, K.mat('headband', '#40e0ff', rough=0.4)), rig, 'head')
-    # death gibs: hairspray puddle and picks on their own bone (scale 0 = hidden)
+    hair = K.mat('hair_blonde', '#e2bc58', rough=0.45, rough_var=0.1)
+    RB.hair(rig, j, d, hair, 'poof', guides=220, per=12, curl=0.06, bone=hb, length=0.19,
+            deflect=[(j['shL'] + V((0, 0, 0.02)), 0.055), (j['shR'] + V((0, 0, 0.02)), 0.055), (j['neck'], 0.05)])
+    R.attach(K.cyl('headband', j['head'] + V((0, 0, d['head'] * 0.45)), d['head'] * 0.83, 0.02, K.mat('headband', '#20e0ff', rough=0.5, bump=0.1)), rig, 'head')
+    # death gibs: hairspray puddle, the wig and picks on their own bone (scale 0 = hidden)
     fx = extra_bone(rig, 'fx', (0, 0, 0), (0, 0, 0.1), None)
-    puddle = K.blobs('puddle', [((0, 0, 0), (0.26, 0.18, 0.05)), ((0.13, 0.05, 0), (0.13, 0.11, 0.04)), ((-0.14, -0.03, 0), (0.12, 0.1, 0.04))],
-                     K.mat('hairspray_puddle', '#ff88c8', rough=0.1), resolution=0.012)
+    puddle = K.blobs('puddle', [((0, 0, 0), (0.26, 0.18, 0.03)), ((0.13, 0.05, 0), (0.13, 0.11, 0.025)), ((-0.14, -0.03, 0), (0.12, 0.1, 0.025))],
+                     K.mat('hairspray_puddle', '#ff6ab4', rough=0.05, coat=1.0), resolution=0.01)
     R.attach(puddle, rig, fx)
-    # what is left: the wig, sitting on the puddle
-    wig = [(V((0, 0.0, 0.09)), 0.09), (V((0.08, 0.01, 0.06)), 0.07), (V((-0.08, 0.01, 0.06)), 0.07), (V((0.12, 0.02, 0.03)), 0.05),
-           (V((-0.12, 0.02, 0.03)), 0.05), (V((0.02, -0.04, 0.12)), 0.05)]
-    R.attach(K.blobs('wig', wig, hair, resolution=0.012), rig, fx)
+    wigd = dict(d)
+    RB.hair(rig, {'head': V((0, 0, 0.02))}, wigd, hair, 'poof', guides=120, per=10, bone=fx, length=0.12, cover=(-0.1, 1.0),
+            name='wig', centre=V((0, 0, 0.03)), scalp=True, seed=5)
     picks_pile(rig, fx, (0, -0.02, 0), n=8)
-    char_spec([96, 120], {'idle': frames(2), 'walk': frames(4), 'attack': frames(3), 'pain': frames(1), 'death': frames(7)})
+    char_spec()
     # ---- actions
     hide_fx = {'fx': {'s': 0.001}}
     base = dict(extra=hide_fx)
@@ -627,5 +664,14 @@ BUILDERS = {'shredder': shredder, 'grunge': grunge, 'blues': blues, 'windmill': 
 
 def build(name):
     K.reset()
+    PENDING.update({'actions': {}, 'idle0': None, 'spec': {}})
     rig = BUILDERS[name]()
+    d = dict(PENDING['spec'])
+    d['actions'] = dict(PENDING['actions'])
+    sc = bpy.context.scene
+    S.set_spec(d)
+    spec = S.get_spec(sc)
+    spec['frame'] = S.auto_frame(sc, spec)
+    S.set_spec(spec)
     R.use_action(rig, 'idle' if bpy.data.actions.get('idle') else 'play')
+    sc.frame_set(1)

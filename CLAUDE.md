@@ -59,6 +59,10 @@ Still synthesized and original; player shots still land in key with what the ban
 - **PC and mobile, always together** (Steve, 2026-12-11; the game is a NAMM promo opened from a QR code): every
   feature ships working with keyboard + mouse AND touch on phones/tablets in landscape, in the same build. No
   "mobile later". Every area tests both (see C10 and Testing).
+- **PC quality is never reduced for mobile** (Steve, 2026-12-11). The mobile version is a separate app: its own
+  entry page (`mobile.html`), its own asset pack and settings. Mobile limits (memory, light counts, resolution,
+  effects, frame counts) apply only there. If a feature can't fit on phones at PC quality, mobile gets its own
+  cut-down version of that feature; the PC version stays as designed.
 
 ## Architecture (planned; builders keep this up to date)
 ```
@@ -424,21 +428,22 @@ calls `SD.engine.applySettings` if present). The **ui owns the pause key**: noth
   the instrument. The 2D `#hud` canvas keeps everything else (bar, text, crosshair).
 
 ### C10. PC and mobile (from build 2)
-- Device profile `SD.device = { touch: bool, mobile: bool, tier: 'high'|'lite' }`, set by core at startup (touch =
-  coarse pointer or touch events; tier 'lite' on phones/tablets or small GPUs; overridable in options and with
-  `?tier=lite|high`, `?touch=1`).
-- Assets: the packer writes `js/gen/assets.js` (high) and `js/gen/assets-lite.js` (half-resolution pages, same
-  regions in normalised UV terms (the engine scales by page size), same names). `index.html` loads one of them
-  (a tiny inline check before the script tags, using `?tier=` or the device), everything else is identical.
-- Input: core turns touch into the same actions and look deltas as the keyboard/mouse (C2 `SD.input`): left-thumb
-  virtual stick = move (run when pushed to the edge), drag anywhere on the right half = look (sensitivity in
-  options), on-screen buttons = fire (hold), bash, jump, use, weapon next/prev, grenade later; tap the HUD instrument
-  to switch. `SD.input.touchButtons` lists the button rects the ui draws so both agree. No pointer lock on touch.
-- ui draws the touch controls (only when `SD.device.touch`), fits HUD and menus to phone screens in landscape (and
-  a "rotate your phone" screen in portrait), requests fullscreen + landscape lock on first tap where allowed, and
-  starts audio on that tap.
-- Performance on phones: default resScale 0.5 on 'lite', bloom off or eighth-res, light cap 16; keep 30+ fps on a
-  mid-range phone. Memory: 'lite' within ~128 MB GPU and ~20 MB download for a level.
+- Two apps from one codebase: **`index.html` = PC** (high tier, keyboard + mouse, never limited by mobile) and
+  **`mobile.html` = mobile app** (lite tier, touch). Both load the same game scripts; each sets
+  `SD.device = { touch, mobile, tier: 'high'|'lite' }` before core starts (`index.html`: high, touch only if a touch
+  screen is also present; `mobile.html`: lite, touch). Overrides for testing: `?tier=`, `?touch=1`.
+- Assets: the packer writes `js/gen/assets.js` (PC, full quality) and `js/gen/assets-lite.js` (mobile: half-size
+  pages, same names and regions scaled by page size). `index.html` loads only `assets.js`, `mobile.html` only
+  `assets-lite.js`. The PC pack's quality never depends on the lite pack's budget.
+- Input: core turns touch into the same actions and look deltas as keyboard/mouse (C2 `SD.input`): left-thumb virtual
+  stick = move (run at the edge), drag on the right half = look, on-screen buttons = fire (hold), bash, jump, use,
+  weapon next/prev. `SD.input.touchButtons` lists the button rects the ui draws. No pointer lock on touch.
+- ui draws the touch controls (only when `SD.device.touch`), fits HUD and menus to phones in landscape (a "rotate
+  your phone" screen in portrait), requests fullscreen + landscape lock on first tap where allowed, and starts audio
+  on that tap.
+- Mobile-only settings (lite): resScale 0.5, bloom off or eighth-res, light cap 16, 30+ fps on a mid-range phone,
+  ~128 MB GPU and ~20 MB download per level. None of these apply to `index.html`.
+- The QR code points to `mobile.html`; a phone that opens `index.html` gets a small "Open the mobile version" link.
 
 ## Testing
 `npm install` once, then `node tests/run-all.js` (Playwright + Chromium, WebGL via SwiftShader; see

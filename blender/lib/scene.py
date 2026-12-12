@@ -265,25 +265,46 @@ def infer_spec(scene):
     spec['ppu'] = 160 if rig is not None else 128
     spec['actions'] = acts or {'idle': [scene.frame_current]}
     spec['action_names'] = names
-    # extent: furthest point from the vertical axis and the highest point over all frames
+    spec['frame'] = auto_frame(scene, spec)
+    return spec
+
+
+def auto_frame(scene, spec, margin=1.04):
+    """Frame size that holds the model at every angle and sprite frame (screen-space bounds of the meshes and
+    curves around the feet point, which stays at the bottom centre). Even sizes, capped at 1024."""
     from . import rig as R
-    rad, top = 0.2, 0.5
+    rig = scene.objects.get(spec.get('rig') or '')
+    names = spec.get('action_names', {})
+    n_ang = 5 if spec['angles'] == 8 else 1
+    half, top = 0.1, 0.2
     dg = bpy.context.evaluated_depsgraph_get()
     for an, frs in spec['actions'].items():
-        if rig is not None and an in names:
-            R.use_action(rig, names[an])
+        act_name = names.get(an, an)
+        if rig is not None and bpy.data.actions.get(act_name):
+            R.use_action(rig, act_name)
         for f in frs:
             scene.frame_set(f)
+            pts = []
             for ob in scene.objects:
-                if ob.type != 'MESH' or ob.hide_render:
+                if ob.type not in ('MESH', 'CURVES', 'CURVE', 'FONT') or ob.hide_render:
                     continue
                 ev = ob.evaluated_get(dg)
-                for c in ev.bound_box:
-                    p = ev.matrix_world @ mathutils.Vector(c)
-                    rad = max(rad, math.hypot(p.x, p.y))
-                    top = max(top, p.z)
+                if max(ev.matrix_world.to_scale()) < 1e-3:
+                    continue
+                pts += [ev.matrix_world @ mathutils.Vector(c) for c in ev.bound_box]
+            if not pts:
+                continue
+            bottom = lowest_point(scene, spec)
+            for a in range(n_ang):
+                th = math.radians(45 * a + spec.get('facing', 0))
+                pitch = math.radians(spec.get('pitch', 0))
+                fwd = mathutils.Vector((-math.sin(th) * math.cos(pitch), math.cos(th) * math.cos(pitch), -math.sin(pitch)))
+                right = mathutils.Vector((math.cos(th), math.sin(th), 0))
+                up = right.cross(fwd).normalized()
+                for p in pts:
+                    half = max(half, abs(p.dot(right)))
+                    top = max(top, p.dot(up) - bottom)
     ppu = spec['ppu']
-    w = int(math.ceil(rad * 1.05 * ppu / 4)) * 8
-    h = int(math.ceil(top * 1.04 * ppu / 4)) * 4
-    spec['frame'] = [min(w, 1024), min(h, 1024)]
-    return spec
+    w = int(math.ceil(half * margin * ppu / 2)) * 4
+    h = int(math.ceil(top * margin * ppu / 2)) * 2
+    return [min(w, 1024), min(h, 1024)]

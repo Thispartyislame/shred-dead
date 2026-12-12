@@ -258,7 +258,7 @@ module.exports = async function () {
     check(vm.half < vm.full - 15, 'alpha 0.5 should fade it: ' + JSON.stringify(vm));
     check(vm.missing > 2000, 'a missing view frame should draw a magenta box: ' + vm.missing);
     check(vm.rs2w === 1280 && Math.abs(vm.rs2 - vm.full) < 12, 'view model should keep its place at resScale 1 (1280x720): ' + JSON.stringify(vm));
-    check(vm.calls <= 6, 'draw calls ' + vm.calls);
+    check(vm.calls <= 10, 'draw calls ' + vm.calls);
 
     // ---- the view model keeps its colours under a strong nearby light (no wash-out to white)
     const sat = await P.evaluate(() => {
@@ -295,13 +295,13 @@ module.exports = async function () {
       const N = 10, t0 = performance.now();
       for (let i = 0; i < N; i++) { SD.debug.step(17); SD.engine.render(1); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); }
       const s = SD.engine.stats;
-      const r = { ms: (performance.now() - t0) / N, lights: s.lights, sprites: s.sprites, calls: s.drawCalls, view: s.view };
+      const r = { ms: (performance.now() - t0) / N, lights: s.lights, sprites: s.sprites, calls: s.drawCalls, scene: s.sceneCalls, msaa: SD.engine.caps.msaa, view: s.view };
       w.lights.length = 0; w.entities.length = 0;
       return r;
     });
     await H.saveShot(P, 'b2-perf');
     console.log('  engine-normals perf (SwiftShader, 640x360, normal maps): ' + perf.ms.toFixed(1) + ' ms/frame, lights ' + perf.lights + ', sprites ' + perf.sprites + ', view ' + perf.view + ', draw calls ' + perf.calls);
-    check(perf.lights === 32 && perf.sprites === 30 && perf.view === 1 && perf.calls <= 6, 'perf scene ' + JSON.stringify(perf));
+    check(perf.lights === 32 && perf.sprites === 30 && perf.view === 1 && perf.scene <= 6 && perf.calls <= 10, 'perf scene ' + JSON.stringify(perf));
 
     // ---- flat fallback: build-2 layout with every normal null; walls symmetric, view model drawn
     await P.evaluate(async (src) => { const A = new Function('return (' + src + ')("flat")')(); await SD.engine.loadAtlases(A); }, art2.toString());

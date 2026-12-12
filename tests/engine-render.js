@@ -209,13 +209,13 @@ module.exports = async function () {
       const N = 10, t0 = performance.now();
       for (let i = 0; i < N; i++) { SD.debug.step(17); SD.engine.render(1); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); }
       const ms = (performance.now() - t0) / N;
-      return { ms, cpuMs: SD.engine.stats.cpuMs, lights: SD.engine.stats.lights, sprites: SD.engine.stats.sprites, calls: SD.engine.stats.drawCalls };
+      return { ms, cpuMs: SD.engine.stats.cpuMs, lights: SD.engine.stats.lights, sprites: SD.engine.stats.sprites, calls: SD.engine.stats.drawCalls, scene: SD.engine.stats.sceneCalls, msaa: SD.engine.caps.msaa };
     });
     await H.saveShot(P, 'render-perf');
     console.log('  engine-render perf (SwiftShader, 640x360): ' + perf.ms.toFixed(1) + ' ms/frame, cpu ' + perf.cpuMs.toFixed(2) +
       ' ms, lights ' + perf.lights + ', sprites ' + perf.sprites + ', draw calls ' + perf.calls);
     check(perf.lights >= 28 && perf.lights <= 32 && perf.sprites === 30, 'perf scene should use 32 lights and 30 sprites: ' + JSON.stringify(perf));
-    check(perf.calls <= 6, 'draw calls ' + perf.calls);
+    check(perf.scene <= 6 && perf.calls <= 10, 'draw calls ' + JSON.stringify(perf));
     const errs = t.newErrors();
     check(!errs.length, 'page errors: ' + errs.join(' | '));
   } finally { await t.close(); }

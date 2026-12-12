@@ -192,16 +192,16 @@ def mat(name, color, rough=0.6, metal=0.0, emit=None, emit_strength=0.0, outline
         else:
             height = n1.outputs['Factor']; bump_strength, bump_dist = 0.05, 0.0002
     elif kind in ('leather', 'glove'):
-        sc = 55.0 if kind == 'leather' else 140.0
-        v = _tex(nt, 'ShaderNodeTexVoronoi', (-900, 300), sc, co, stretch=(1, 1, 1), feature='DISTANCE_TO_EDGE')
-        c = _tex(nt, 'ShaderNodeTexNoise', (-900, 0), 9.0, co, stretch=(3, 1, 1), detail=3.0)   # big creases
-        f = _n(nt, 'ShaderNodeMath', (-650, 150), operation='MULTIPLY')
-        nt.links.new(_range(nt, v.outputs['Distance'], 0.0, 0.08, 0.6, 1.0, (-700, 300)), f.inputs[0])
-        nt.links.new(_range(nt, c.outputs['Factor'], 0.35, 0.65, 0.7, 1.0, (-700, 0)), f.inputs[1])
-        nt.links.new(_mix(nt, dark, lite, _range(nt, c.outputs['Factor'], 0.3, 0.7, 0.2, 0.55, (-500, -150)), (-300, 300)),
+        # soft folds (large, low noise) + pebbled grain (fine noise); matte where folded, a little sheen on the rises
+        folds = _tex(nt, 'ShaderNodeTexNoise', (-900, 300), 14.0 if kind == 'leather' else 30.0, co, detail=2.0)
+        grain = _tex(nt, 'ShaderNodeTexNoise', (-900, 0), 700.0 if kind == 'leather' else 1100.0, co, detail=1.0)
+        h = _n(nt, 'ShaderNodeMath', (-650, 150), operation='MULTIPLY_ADD')
+        nt.links.new(grain.outputs['Factor'], h.inputs[0]); h.inputs[1].default_value = 0.08
+        nt.links.new(_range(nt, folds.outputs['Factor'], 0.3, 0.7, 0.0, 1.0, (-700, 300)), h.inputs[2])
+        nt.links.new(_mix(nt, dark, lite, _range(nt, folds.outputs['Factor'], 0.3, 0.7, 0.2, 0.6, (-500, -150)), (-300, 300)),
                      p.inputs['Base Color'])
-        nt.links.new(_range(nt, c.outputs['Factor'], 0.3, 0.7, rough + 0.15, rough - 0.1, (-500, -300)), p.inputs['Roughness'])
-        height = f.outputs[0]; bump_strength, bump_dist = 0.5, 0.001
+        nt.links.new(_range(nt, folds.outputs['Factor'], 0.3, 0.7, rough + 0.12, rough - 0.12, (-500, -300)), p.inputs['Roughness'])
+        height = h.outputs[0]; bump_strength, bump_dist = 0.6, 0.004
     elif kind == 'skin':
         n1 = _tex(nt, 'ShaderNodeTexNoise', (-900, 300), 30.0, co, detail=3.0)
         nt.links.new(_mix(nt, base, srgb('#c97a62'), _range(nt, n1.outputs['Factor'], 0.4, 0.7, 0.0, 0.45, (-700, 300)), (-500, 300)),

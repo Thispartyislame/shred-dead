@@ -21,7 +21,7 @@
   // on average as the same sprite lit flat, while pixels facing a light get brighter and pixels facing away get
   // darker. Sprites without normals (null page) get exactly the flat term. A rim term (RIM_K) from lights behind or
   // beside a sprite lights its silhouette edge (art bible value rule: characters read against the floor).
-  var SPR_BASE = 0.9, SPR_SHAPE = 0.55, SPR_MIN = 0.2, RIM_K = 0.6;
+  var SPR_BASE = 0.9, SPR_SHAPE = 0.55, SPR_MIN = 0.2, RIM_K = 0.0;
   var SPR_NAVG = [0, 0.03, 0.72];   // average camera-space normal of the packed Blender sprites (measured)
   var VIEW_NAVG = [0, 0.3, 0.7];    // view models are seen from above: their normals lean up
   var VIEW_FILL = 0.1;    // view-model fill light added to the room's ambient
@@ -29,7 +29,7 @@
   var EMISSIVE = 2.5;     // fullbright sprites (bolts, neon) glow above 1.0 so they bloom
   var DEF_ROUGH = 0.8;    // roughness where no map is given (C6)
   // HDR post: exposure (level.exposure overrides), bloom (quarter res), AgX tone map, black floor ~#0d0b0a.
-  var EXPOSURE = 1.6, BLOOM_T = 1.0, BLOOM_K = 0.35, VIGNETTE = 0.25;
+  var EXPOSURE = 1.0, BLOOM_T = 1.8, BLOOM_K = 0.3, VIGNETTE = 0.3;
   var BLACK = [13 / 255, 11 / 255, 10 / 255];
   var MEM_WARN_MB = 384;
 
@@ -1083,6 +1083,7 @@
     }
     gl.bindVertexArray(null);
 
+    var sceneCalls = calls;
     // resolve MSAA, bloom at quarter res, then tone map to the canvas
     gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
     if (T.ms) {
@@ -1121,7 +1122,7 @@
     gl.drawArrays(gl.TRIANGLES, 0, 3); calls++;
     gl.bindVertexArray(null);
     gl.activeTexture(gl.TEXTURE0);
-    E.stats.drawCalls = calls; E.stats.lights = lights.length; E.stats.sprites = nSpr; E.stats.view = hasView ? 1 : 0;
+    E.stats.drawCalls = calls; E.stats.sceneCalls = sceneCalls; E.stats.lights = lights.length; E.stats.sprites = nSpr; E.stats.view = hasView ? 1 : 0;
     E.stats.cpuMs = performance.now() - t0;
   };
   function upload(buf, W) {

@@ -130,7 +130,8 @@ def build_neck(P, M, inst):
         x = xn + 0.03 + (hl - 0.05) * (i / max(1, n - 1))
         posts.append((x, wn / 2 + 0.0 - 0.0))
         L.tube('tuner_post_%d' % i, [(x, wn / 2 - 0.006, tz), (x, wn / 2 - 0.006, tz + 0.016)], 0.0035, M['chrome'], inst)
-        L.box('tuner_key_%d' % i, (0.010, 0.022, 0.006), M['chrome'], inst, loc=(x, wn / 2 + 0.026, zt - 0.019), r=0.0025)
+        L.box('tuner_key_%d' % i, (0.012, 0.016, 0.004), M['chrome'], inst, loc=(x, wn / 2 + 0.020, zt - 0.019), r=0.0019)
+        L.tube('tuner_shaft_%d' % i, [(x, wn / 2 - 0.004, zt - 0.019), (x, wn / 2 + 0.013, zt - 0.019)], 0.0022, M['chrome'], inst)
     return fx, w_at, posts
 
 def straight_string(name, p0, p1, r, material, parent):
@@ -201,10 +202,11 @@ def fret_arm(inst, M, xh, P, chord):
     for k, (dx, si) in enumerate(chord):
         x = xh + dx
         sy = string_y(si, n, x, P['xb'], P['xn'], P['spread_b'], P['spread_n'])
-        r = 0.0085 - 0.0006 * k
-        pts = [(x - 0.004, -half - 0.006, zt - 0.030), (x - 0.002, -half - 0.014, zt - 0.006), (x, -half - 0.010, zt + 0.016),
-               (x + 0.001, (sy - half) / 2 - 0.004, zt + 0.026), (x + 0.002, sy, zt + 0.014)]
-        finger('fret_finger_%d' % k, pts, r, M, arm, glove_upto=1)
+        r = 0.0078 - 0.0005 * k
+        pts = [(x - 0.004, -half - 0.006, zt - 0.030), (x - 0.002, -half - 0.013, zt - 0.010), (x - 0.001, -half - 0.011, zt + 0.006),
+               (x, -half - 0.004, zt + 0.016), (x + 0.001, (sy - half) / 2, zt + 0.019), (x + 0.002, sy - 0.003, zt + 0.013),
+               (x + 0.002, sy, zt + 0.009)]
+        finger('fret_finger_%d' % k, pts, r, M, arm, glove_upto=2)
     # thumb hooks over the bass edge (the edge nearest your face)
     L.tube('fret_thumb_glove', [(xh - 0.030, -half * 0.1, zt - 0.044), (xh - 0.020, half * 0.9, zt - 0.026)], 0.0115, M['glove'], arm)
     finger('fret_thumb', [(xh - 0.020, half * 0.9, zt - 0.026), (xh - 0.013, half + 0.010, zt - 0.006), (xh - 0.008, half + 0.008, zt + 0.012)],
