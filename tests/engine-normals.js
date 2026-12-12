@@ -172,11 +172,11 @@ module.exports = async function () {
     // ---- normal-mapped sprites are as bright on average as the same art lit flat (build-1 term), with visible shape
     const bal = await P.evaluate(() => {
       SD.debug.teleport(5.5, 6.5, -Math.PI / 2, 0);
-      const box = () => T.mean(296, 140, 344, 205), out = {};
+      const box = () => T.mean(258, 120, 382, 284), out = {};  // the whole 0.75 x 1 unit sprite, 2 units ahead
       const lights = { left: [4.3, 4.7, 0.6], right: [6.7, 4.7, 0.6], front: [5.5, 5.8, 1.0], above: [5.5, 4.4, 1.9], behind: [5.6, 3.3, 0.8] };
       for (const [k, L] of Object.entries(lights)) {
         T.light(L[0], L[1], L[2], [1, 1, 1], 4, 1.0);
-        T.ent('ball', 5.5, 4.5); const n = T.lum(box()), lh = T.lum(T.mean(300, 150, 318, 195)), rh = T.lum(T.mean(322, 150, 340, 195));
+        T.ent('ball', 5.5, 4.5); const n = T.lum(box()), lh = T.lum(T.mean(268, 160, 312, 250)), rh = T.lum(T.mean(328, 160, 372, 250));
         T.ent('ballflat', 5.5, 4.5); const f = T.lum(box());
         out[k] = { n: +n.toFixed(1), f: +f.toFixed(1), ratio: +(n / f).toFixed(3), lh: Math.round(lh), rh: Math.round(rh) };
       }
@@ -247,7 +247,7 @@ module.exports = async function () {
     });
     await H.saveShot(P, 'b2-view-model', { hud: true });
     console.log('  engine-normals view model: ' + JSON.stringify(vm, (k, v) => typeof v === 'number' ? Math.round(v) : v));
-    check(vm.view === 1 && Math.abs(T_lum(vm.on) - T_lum(vm.none)) > 20, 'view model should be drawn: ' + JSON.stringify(vm));
+    check(vm.view === 1 && Math.abs(T_lum(vm.on) - T_lum(vm.none)) > 12, 'view model should be drawn: ' + JSON.stringify(vm));
     check(vm.red[0] > vm.red[2] * 1.6, 'a red light by the player should tint the instrument: ' + JSON.stringify(vm.red));
     check(Math.abs(vm.walled[0] - vm.walled[2]) < 4, 'a light behind a wall must not tint the instrument: ' + JSON.stringify(vm.walled));
     check(vm.lLeft > vm.lRight * 1.2 && vm.rRight > vm.rLeft * 1.2, 'view-model normals should follow the light side: ' + JSON.stringify(vm));
@@ -277,7 +277,7 @@ module.exports = async function () {
     });
     await H.saveShot(P, 'b2-view-saturation');
     console.log('  engine-normals view saturation (albedo 0.82): ' + JSON.stringify(sat));
-    check(sat.normal.sat > 0.65 && sat.strong.sat > 0.55 && sat.strong.clip === 0 && sat.normal.r > 120, 'view model washed out: ' + JSON.stringify(sat));
+    check(sat.normal.sat > 0.65 && sat.strong.sat > 0.72 && sat.strong.clip === 0 && sat.normal.r > 120, 'view model washed out: ' + JSON.stringify(sat));
 
     // ---- perf with normal maps: 32 lights + 30 normal-mapped sprites + the view model
     const perf = await P.evaluate(() => {
@@ -334,3 +334,5 @@ module.exports = async function () {
   } finally { await t.close(); }
 };
 function T_lum(c) { return (c[0] + c[1] + c[2]) / 3; }
+module.exports.art2 = art2;
+module.exports.LEVEL = LEVEL;

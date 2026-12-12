@@ -24,3 +24,11 @@ The multi-level / skill tree / story mode plan is recorded in the roadmap; it ge
   not better, with a reason), with normal maps.
 - Full suite passes; new tests for multi-page atlases, normal-map lighting direction, view-model draw.
 - Re-rendering everything takes a practical time on 2 CPU cores (report it); Steve can open each `.blend`.
+
+## Mid-build change (Steve, 2026-12-11 23:26)
+"Import the ideas from my Parole or Perish graphics prompt to look better and be more realistic but still be a
+browser game." Decisions: **full HD pre-rendered** (no pixel art: 1280x720 default, smooth filtering, HDR, AgX,
+bloom, PBR normal + roughness), and **both** for characters: agents build the best procedural realistic versions
+now, and the pipeline accepts Steve's MPFB2/Mixamo .blend files to replace them. See CLAUDE.md "The look" and
+"Art bible". Done means adds: the art passes the silhouette test and the value rule in the club; memory budget
+(~384 MB GPU, ~60 MB on disk) reported by the packer; HUD readable at 1280x720 and 1920x1080.

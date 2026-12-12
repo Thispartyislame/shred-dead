@@ -376,9 +376,9 @@ BUILDERS = {'old_faithful': build_old_faithful, 'twang_gun': build_twang_gun, 'l
 # A pose places the instrument body centre at a world point with the neck along `neck` and the top facing `top`.
 # Rest pose: hanging on the strap at the waist, right of centre, neck up-left; top tilted up toward your eyes.
 POSES = {
-    'old_faithful': dict(c=(0.31, 0.38, -0.42), neck=(-1.0, 0.24, 0.03), top=(0.0, -0.10, 1.0)),
-    'twang_gun':    dict(c=(0.31, 0.38, -0.42), neck=(-1.0, 0.24, 0.03), top=(0.0, -0.10, 1.0)),
-    'low_end':      dict(c=(0.33, 0.40, -0.44), neck=(-1.0, 0.24, 0.03), top=(0.0, -0.10, 1.0)),
+    'old_faithful': dict(c=(0.31, 0.38, -0.42), neck=(-1.0, 0.20, -0.01), top=(0.0, -0.10, 1.0)),
+    'twang_gun':    dict(c=(0.31, 0.38, -0.42), neck=(-1.0, 0.20, -0.01), top=(0.0, -0.10, 1.0)),
+    'low_end':      dict(c=(0.33, 0.40, -0.44), neck=(-1.0, 0.20, -0.01), top=(0.0, -0.10, 1.0)),
 }
 
 def pose_matrix(c, neck, top):

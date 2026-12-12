@@ -5,19 +5,34 @@ magic power (alt-fire swings it as a melee weapon to bash). Personal project, ne
 accounts, no ads, no online anything. Steve (the owner) also draws pixel art himself, so every art
 file must be easy for him to replace by hand (see "Art").
 
-## The look: "better than Doom, not full 3D" (Rise of the Triad style)
-- Levels are built from a **2D tile grid** turned into geometry. Each cell has its own floor and
-  ceiling height, wall textures per side, and flags (door, lift, window, stage, trigger). No free-form 3D
-  models.
-- Enemies, NPCs, pickups, props and projectiles are **2D sprites** (billboards), drawn from 8 angles
-  for characters (5 drawn + 3 mirrored is fine) and 1 for everything else.
-- Real perspective with **look up/down limited to about ±35°** (better than Doom's none, ROTT's shear).
-- Low internal resolution (default 640×360) scaled up with **nearest-neighbour** filtering, so
-  the pixels stay chunky and crisp.
-- **Coloured dynamic lights** (stage lights, disco ball, neon signs, glowing magic bolts, muzzle
-  flashes), light fog, sprite lighting that matches the room. This is the main step up from Doom.
-- ROTT-style fun: jump pads, lifts, moving platforms, breakable glass, secrets, gibs that are
-  goofy rather than gory (guitar picks, broken strings, hairspray puffs, glitter).
+## The look: "better than Doom, not full 3D", now HD and realistic (from build 2)
+Steve's direction (2026-12-11): bring in the Parole or Perish art bible: **funny content, serious rendering.**
+Still a 2.5D browser game (grid levels, billboard sprites, WebGL2, runs from `file://`), but no longer pixel art.
+- Levels are built from a **2D tile grid** turned into geometry (per-cell floor/ceiling heights, doors, lifts).
+- Enemies, NPCs, pickups, props and projectiles are **pre-rendered 3D sprites** (the Diablo II method at modern
+  fidelity): realistic proportions (about 7.5 heads), PBR materials, film lighting; 8 angles for characters
+  (5 drawn + 3 mirrored), 1 for everything else.
+- Real perspective, look up/down about ±35°.
+- **HD**: internal resolution 1280x720 by default (options up to the window's native size), smooth filtering with
+  mipmaps (no nearest-neighbour, no palette crush, no outlines).
+- **Coloured dynamic lights** in HDR with normal + roughness maps, AgX-style tone mapping, a little bloom on neon,
+  stage lights and magic. Cinematic, low-key, never pure black (deepest shadows ~#0d0b0a).
+- ROTT-style fun stays: jump pads, lifts, breakable glass, secrets, goofy gibs (picks, strings, hairspray, glitter).
+
+### Art bible (adapted from Parole or Perish)
+1. **Funny content, serious rendering.** The parodies, props and signage are absurd; the rendering is played
+   completely straight: real anatomy and cloth, PBR skin (subsurface ~0.1-0.2), metal with edge wear, fabric
+   normals, grime and AO. The joke is in the content, never in cartoon proportions.
+2. **Grimy club, glossy rock-show layer.** Environments are desaturated and grimy (black brick, sticky floors,
+   gaffer tape, worn wood); the saturated colours belong to the show layer: neon signs, stage wash, LED, magic
+   powers, pickups and the HUD (hot pink #ff2e88, cyan #20e0ff, gold #ffd400, purple #b44cff).
+3. **Readability first.** Silhouette test: an enemy filled flat black at game size must still read (type and
+   facing). Value rule: characters are 1-2 value steps lighter than the floor they stand on, or carry a lit rim.
+4. **Lighting in renders:** warm key light from the upper left, weak cool fill from the right, AgX view transform.
+   In game the engine's lights take over through the normal maps; colour maps are albedo (lighting not baked in,
+   apart from ambient occlusion).
+5. **Licensing:** everything our own work or CC0 (Poly Haven, ambientCG, MPFB2 humans) and noted in
+   `art/CREDITS.md`. No brand names, logos or model look-alikes; parody types, never real people.
 
 ## Tone
 Goofy, loud and affectionate toward guitar culture. Enemies are monster parodies of famous
@@ -161,7 +176,7 @@ escape through the loading dock to the tour van. Two or three secrets (behind th
 bathroom stall, above the stage on the lighting rig).
 
 ## Art
-- Textures: 64×64 PNG, `art/textures/<name>.png`.
+- Textures: 256×256 PNG (one per unit) from build 2, `art/textures/<name>.png` + optional `_n.png` (normal) and `_r.png` (roughness); 64×64 still accepted (upscaled).
 - Characters: `art/sprites/<thing>/<state>_<angle>_<frame>.png`, angles 0–7 (0 = facing the
   player; **angle 2 = the thing faces screen-left, so you see its left side**; 4 = back; 5–7 may be
   omitted and are mirrored from 3–1), frames from 0. Frame size
@@ -184,17 +199,24 @@ bathroom stall, above the stage on the lighting rig).
 - Rendering: `python3 blender/render.py <name|all>` (with the `bpy` module: `pip install bpy`), or on a desktop
   `blender -b art/blender/<name>.blend --python blender/render.py -- <name>`. Every script accepts both.
 - Sprites are rendered at eye level (camera height = player eye, horizontal), angles 0-4 per the Art convention,
-  with Cycles (CPU, low samples, denoised) or Workbench, at a higher resolution, then reduced to pixel art by
-  `blender/lib/post.py`: area downscale to the target density, per-sprite limited palette, 1 px dark outline, hard
-  alpha. Each frame writes the colour PNG and a matching normal map `<same name>_n.png` (see C6). Stylised, goofy,
-  chunky shapes that read at 640x360; not photoreal.
-- Pixel density: characters and props 80 px per unit, pickups/fx 64, textures 64 per unit (unchanged).
+  with Cycles (CPU, denoised), then downscaled with a good filter (no palette, no outline). Each frame writes colour
+  (albedo x AO, straight alpha with soft anti-aliased edges), `<name>_n.png` (camera-space normal) and
+  `<name>_r.png` (roughness, greyscale; optional). Realistic per the art bible.
+- **Steve's own models:** any `art/blender/<name>.blend` with an armature whose actions are named after the C6 anims
+  (`idle walk attack pain death`, `play`, `hide`), origin at the feet, renders with the same script; it replaces the
+  procedural one (MPFB2 humans + Mixamo animations recommended; see `blender/README.md`).
+- Density (default, tune to the memory budget): characters 160 px per unit, props 128, pickups/fx 128; textures
+  256 px per unit (`textures.size` 256). Animation frames: idle 6-8, walk 8-12, attack 6-10, pain 3-4, death 10-16.
+- **Memory budget** (browser, integrated GPUs): all atlases resident for one level within ~384 MB of GPU memory
+  (colour + normal + roughness), and `js/gen/assets.js` (or per-level packs) within ~60 MB on disk using WebP.
+  The packer reports both; cut frames before resolution when over.
 - Hand-drawn PNGs without a `_n.png` still work (lit as flat, facing the camera).
 
 ## Roadmap
 1. DONE (build 1, 2026-12-11): Level 1 "The Gig" vertical slice (see "Build history").
-2. IN PROGRESS (build 2): Blender art pipeline, normal-mapped sprites and textures, correct first-person
-   instruments, multi-page atlases (see `.claude/next-build.md`).
+2. IN PROGRESS (build 2): Blender art pipeline, then (mid-build, Steve's call) the move to HD realistic rendering
+   from the Parole or Perish art bible: HDR lighting, AgX, bloom, PBR (normal + roughness), 1280x720, smooth
+   filtering, realistic pre-rendered characters (see `.claude/next-build.md`).
 3. Steve's plan: **multi-level game with a story mode, classes and skill trees** (see "Classes and skill tree"). Levels 2+ (ideas: record store, music
    festival, guitar factory, hell's own arena tour), a story that strings the levels together (cutscene/comic panels
    between levels, the band on tour), a skill tree spending points earned in play (e.g. per instrument, stamina/
@@ -272,7 +294,7 @@ Data shapes shared between areas. Change only through the orchestrator. "Owner" 
 - Input: `SD.input.down(action)`, `SD.input.pressed(action)` (went down since last tick), `SD.input.look`
   `{dx, dy}` (radians to apply this tick, sensitivity/invert applied). Actions: `forward back left right run jump use
   fire bash weapon1..weapon9 next prev quickswap pause`. Pointer lock on canvas click.
-- `SD.settings` `{sensitivity, invertY, fov (horizontal deg, default 90), resScale (1 = 640x360), volume:{master,
+- `SD.settings` `{sensitivity, invertY, fov (horizontal deg, default 90), resScale (1 = 1280x720 internal from build 2; options 0.5 to native), volume:{master,
   music, sfx}, keys:{action:[codes]}}`, `SD.saveSettings()` (localStorage `shreddead.settings`, try/catch).
 - `SD.debug`: `seed(n)`, `step(ms)`, `teleport(x,y,angle,pitch?)`, `give(weaponId|'all')`, `god(on)`,
   `spawn(type,x,y,angle?)` → id, `hold({action:true,...})` (held actions for scripted runs, `{}` releases),
@@ -328,10 +350,11 @@ keys:{pass:true}, powerups:{encore:secondsLeft}, combo, dead, eye (0.64), bob? }
 ### C6. Sprites and atlases (owner world)
 `SD.SPRITES[name] = { size: [w,h] px, scale: units per pixel (default 1/64), angles: 1|8, anims: { <anim>: { frames,
 fps, loop } }, fullbright? }`. Packed art, `SD.ASSETS` (from `js/gen/assets.js`), **build 2 layout**:
-- `textures: { size: 64, names: [..], image: dataURL, normals: dataURL|null }` — vertical strips, layer i = names[i];
+- `textures: { size: 256, names: [..], image: dataURL, normals: dataURL|null, rough: dataURL|null }` — vertical
+  strips, layer i = names[i]; `rough` is greyscale roughness (null = 0.8 everywhere); images may be WebP;
   `normals` has the same layout (a texture without `art/textures/<name>_n.png` gets a flat normal layer, or one
   derived from its brightness by the packer).
-- `sprites: { pages: [dataURL, ...], normals: [dataURL|null, ...], regions: { '<thing>/<anim>_<angle>_<frame>':
+- `sprites: { pages: [dataURL, ...], normals: [dataURL|null, ...], rough: [dataURL|null, ...], regions: { '<thing>/<anim>_<angle>_<frame>':
   {page, x, y, w, h} } }` — pages at most 2048x2048 each (engine loads them as one TEXTURE_2D_ARRAY, so all pages
   share one size: the packer pads to the largest); `normals[i]` matches page i pixel-for-pixel (null = flat).
   Angle omission and mirroring as before (a mirrored frame also mirrors its normal's x).
@@ -339,10 +362,11 @@ fps, loop } }, fullbright? }`. Packed art, `SD.ASSETS` (from `js/gen/assets.js`)
   first-person view-model frames; `sx, sy` = where the frame's top-left sits on the 640x360 screen at rest.
 - `hud: { image, regions: { 'icons/<name>': ..., 'faces/<name>': ... } }` (weapons moved to `view`).
 - `sounds: { name: dataURL }` (optional recorded audio).
-Normal maps: RGB = normal * 0.5 + 0.5. Sprites and view frames: screen/camera space (x right, y up, z toward the
+Colour is straight (non-premultiplied) alpha with soft edges; the engine premultiplies on upload and samples with
+mipmaps and linear filtering. Pages may be WebP. Normal maps: RGB = normal * 0.5 + 0.5. Sprites and view frames: screen/camera space (x right, y up, z toward the
 viewer). Textures: tangent space (x along u, y along v up the wall / north on floors, z out of the surface).
 Source files: `<name>_n.png` next to `<name>.png`.
-Missing regions render as a magenta box (engine) so gaps are obvious. Each atlas is at most 2048×2048.
+Missing regions render as a magenta box (engine) so gaps are obvious. Each atlas page is at most 2048×2048 (more pages as needed).
 Projectile and fx sprites are drawn centred on their z; everything else stands on its feet (bottom centre).
 `entity.scale` multiplies sprite size.
 
@@ -384,7 +408,8 @@ calls `SD.engine.applySettings` if present). The **ui owns the pause key**: noth
 
 ### C9. View model (build 2)
 - dev-audio-hud decides WHAT to show each frame (weapon, state, frame, bob, sway, raise/lower) and writes
-  `SD.view.weapon = { key: '<weapon>/<state>_<frame>', dx, dy, scale, alpha }` (offset in 640x360 pixels from the
+  `SD.view.weapon = { key: '<weapon>/<state>_<frame>', dx, dy, scale, alpha }` (offset in 1280x720 reference pixels
+  from build 2 (sx/sy in the view atlas are 1280x720 too) from the
   region's `sx, sy`; `scale` is anchored at that top-left corner). `SD.view.weapon = null` hides it (title, death,
   end). Optional states (`raise_*`) are only used when `SD.engine.hasView(key)` is true; a missing key draws magenta.
 - dev-engine draws it in WebGL after the world and before post: depth test off, lit per pixel with its normal map by
