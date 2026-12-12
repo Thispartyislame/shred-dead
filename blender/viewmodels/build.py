@@ -23,9 +23,9 @@ WEAPONS = ['old_faithful', 'twang_gun', 'low_end']
 # ------------------------------------------------------------------ camera (shared with render.py)
 CAM = {
     'pitch': 34.0,       # degrees looking down
-    'fov': 84.0,         # horizontal field of view of the 640 px wide screen
-    'over': 24,          # extra pixels rendered on every side (bob/sway margin)
-    'w': 640, 'h': 360,
+    'fov': 84.0,         # horizontal field of view of the reference screen
+    'over': 48,          # extra reference pixels rendered on every side (bob/sway margin)
+    'w': 1280, 'h': 720,  # reference screen (C9)
 }
 
 def setup_camera():
@@ -59,22 +59,31 @@ def eye_dir(sx, sy, dist):
     return cam.matrix_world.to_3x3() @ d * dist
 
 # ------------------------------------------------------------------ shared palette
+L.KINDS.update({
+    'leather': 'leather', 'leather_seam': 'leather', 'glove': 'glove', 'skin': 'skin', 'nail': 'plastic',
+    'chrome': 'metal', 'stud': 'metal', 'fret': 'metal', 'strings': 'string', 'bone': 'plastic',
+    'of_body': 'lacquer', 'bs_body': 'satin', 'bj_resonator': 'wood', 'bj_head': 'head', 'bj_bridge': 'wood',
+    'of_wear': 'wood', 'bs_wear': 'wood',
+    'of_neck': 'wood', 'bj_neck': 'wood', 'bs_neck': 'wood', 'of_headstock': 'wood', 'bj_headstock': 'wood',
+    'bs_headstock': 'wood', 'of_board': 'rosewood', 'bj_board': 'rosewood', 'bs_board': 'rosewood',
+})
+
 def mats():
     return {
-        'leather': L.mat('leather', '#1f1e26', 0.45),
-        'leather_hi': L.mat('leather_seam', '#3a3846', 0.5),
-        'glove': L.mat('glove', '#26232c', 0.7),
-        'skin': L.mat('skin', '#e0a47a', 0.6),
-        'nail': L.mat('nail', '#f0c8b0', 0.4),
-        'chrome': L.mat('chrome', '#c8ccd8', 0.2, 1.0),
-        'stud': L.mat('stud', '#dfe3ee', 0.2, 1.0),
-        'strings': L.mat('strings', '#b9bfcc', 0.3, 1.0, emit='#7ff6ff', emit_strength=0.0, outline=False),
-        'fret': L.mat('fret', '#b8bcc8', 0.3, 1.0, outline=False),
-        'pick': L.mat('pick', '#ffb020', 0.4),
-        'bone': L.mat('bone', '#f2ead0', 0.5),
-        'black': L.mat('black_plastic', '#17161c', 0.4),
-        'cream': L.mat('cream_plastic', '#efe2bd', 0.4),
-        'dot': L.mat('inlay', '#f4f0e6', 0.3, outline=False),
+        'leather': L.mat('leather', '#141318', 0.42),
+        'leather_hi': L.mat('leather_seam', '#22202a', 0.5),
+        'glove': L.mat('glove', '#121115', 0.62),
+        'skin': L.mat('skin', '#c48a6a', 0.5),
+        'nail': L.mat('nail', '#d9b2a0', 0.35),
+        'chrome': L.mat('chrome', '#c9ccd2', 0.18, 1.0),
+        'stud': L.mat('stud', '#d2d5db', 0.22, 1.0),
+        'strings': L.mat('strings', '#b8b4aa', 0.28, 1.0, emit='#20e0ff', emit_strength=0.0),
+        'fret': L.mat('fret', '#c0c0bc', 0.25, 1.0),
+        'pick': L.mat('pick', '#e8a018', 0.35),
+        'bone': L.mat('bone', '#e6dcc0', 0.45),
+        'black': L.mat('black_plastic', '#151418', 0.35),
+        'cream': L.mat('cream_plastic', '#d8cba4', 0.35),
+        'dot': L.mat('inlay', '#e8e2d2', 0.3),
     }
 
 # ------------------------------------------------------------------ neck, strings
@@ -128,7 +137,7 @@ def straight_string(name, p0, p1, r, material, parent):
     """String from p0 to p1 as an object whose local X runs along it, so scale (1, s, s) thickens it (strum blur)."""
     p0, p1 = Vector(p0), Vector(p1)
     d = p1 - p0
-    o = L.tube(name, [(0, 0, 0), (d.length, 0, 0)], r, material, parent, sides=6, caps=False, up=(0, 1, 0))
+    o = L.tube(name, [(0, 0, 0), (d.length, 0, 0)], r, material, parent, sides=8, caps=False, up=(0, 1, 0))
     o.location = p0
     o.rotation_mode = 'QUATERNION'
     o.rotation_quaternion = Vector((1, 0, 0)).rotation_difference(d.normalized())
@@ -158,16 +167,16 @@ def finger(name, pts, r, M, parent, glove_upto=1):
     """Finger along pts (local coords); the segment up to pts[glove_upto] is gloved, the rest bare skin + nail."""
     pts = [Vector(p) for p in pts]
     if glove_upto > 0:
-        L.tube(name + '_glove', pts[:glove_upto + 1], [r * 1.12] * (glove_upto + 1), M['glove'], parent, sides=10)
+        L.tube(name + '_glove', pts[:glove_upto + 1], [r * 1.12] * (glove_upto + 1), M['glove'], parent, sides=14)
     L.tube(name, pts[glove_upto:], [r * (1 - 0.15 * k / max(1, len(pts) - glove_upto - 1)) for k in range(len(pts) - glove_upto)],
-           M['skin'], parent, sides=10)
+           M['skin'], parent, sides=14)
 
 def sleeve(name, wrist, elbow, beyond, M, parent, r=0.034, studs=False):
     w, e, b = Vector(wrist), Vector(elbow), Vector(beyond)
     d = (e - w).normalized()
     cuff0 = w - d * 0.004
-    L.tube(name + '_cuff', [cuff0, w + d * 0.022], [r * 1.12, r * 1.15], M['leather_hi'], parent, sides=14)
-    L.tube(name, [w + d * 0.018, w + (e - w) * 0.5, e, b], [r * 1.05, r * 1.25, r * 1.45, r * 1.6], M['leather'], parent, sides=14, caps=False)
+    L.tube(name + '_cuff', [cuff0, w + d * 0.022], [r * 1.12, r * 1.15], M['leather_hi'], parent, sides=24)
+    L.tube(name, [w + d * 0.018, w + (e - w) * 0.5, e, b], [r * 1.05, r * 1.25, r * 1.45, r * 1.6], M['leather'], parent, sides=24, caps=False)
     if studs:
         side = d.cross(Vector((0, 0, 1)))
         if side.length < 0.1:
@@ -186,8 +195,8 @@ def fret_arm(inst, M, xh, P, chord):
     zt = P['zt']
     half = wn / 2
     # palm behind the neck, slightly toward the treble side
-    L.sphere('fret_palm', 0.032, M['glove'], arm, loc=(xh - 0.012, -half * 0.55, zt - 0.040), scale=(1.45, 1.25, 0.8), seg=16)
-    L.sphere('fret_heel', 0.026, M['glove'], arm, loc=(xh - 0.040, -half * 0.2, zt - 0.050), scale=(1.2, 1.3, 0.9), seg=12)
+    L.sphere('fret_palm', 0.032, M['glove'], arm, loc=(xh - 0.012, -half * 0.55, zt - 0.040), scale=(1.45, 1.25, 0.8), seg=32)
+    L.sphere('fret_heel', 0.026, M['glove'], arm, loc=(xh - 0.040, -half * 0.2, zt - 0.050), scale=(1.2, 1.3, 0.9), seg=24)
     n = P['strings']
     for k, (dx, si) in enumerate(chord):
         x = xh + dx
@@ -202,7 +211,7 @@ def fret_arm(inst, M, xh, P, chord):
            0.0105, M, arm, glove_upto=0)
     wrist = Vector((xh - 0.060, -half * 0.4, zt - 0.060))
     sleeve('fret_sleeve', wrist, wrist + Vector((-0.10, -0.06, -0.22)), wrist + Vector((-0.30, -0.02, -0.95)), M, arm)
-    L.sphere('fret_wrist', 0.03, M['glove'], arm, loc=wrist + Vector((0.012, 0, 0.008)), scale=(1.3, 1.0, 0.9), seg=12)
+    L.sphere('fret_wrist', 0.03, M['glove'], arm, loc=wrist + Vector((0.012, 0, 0.008)), scale=(1.3, 1.0, 0.9), seg=24)
     return arm
 
 def pick_arm(inst, M, xp, zs, P):
@@ -210,7 +219,7 @@ def pick_arm(inst, M, xp, zs, P):
     pivot = Vector((xp, 0.0, zs))
     arm = L.empty('PickArm', inst, loc=pivot)
     o = lambda x, y, z: Vector((x, y, z))  # coordinates relative to the pivot
-    L.sphere('pick_fist', 0.030, M['glove'], arm, loc=o(-0.032, 0.026, 0.050), scale=(1.35, 1.25, 0.9), seg=16)
+    L.sphere('pick_fist', 0.030, M['glove'], arm, loc=o(-0.032, 0.026, 0.050), scale=(1.35, 1.25, 0.9), seg=32)
     # curled fingers (knuckles toward +X/-Y, tips tucked under toward the strings)
     for k in range(4):
         y = 0.046 - 0.017 * k
@@ -225,7 +234,7 @@ def pick_arm(inst, M, xp, zs, P):
     wrist = o(-0.070, 0.050, 0.058)
     elbow = Vector(P['elbow']) - pivot
     sleeve('pick_sleeve', wrist, elbow, elbow + (elbow - wrist).normalized() * 0.70, M, arm, r=0.031, studs=True)
-    L.sphere('pick_wrist', 0.031, M['glove'], arm, loc=wrist + o(0.016, -0.004, 0.0), scale=(1.3, 1.1, 0.9), seg=12)
+    L.sphere('pick_wrist', 0.031, M['glove'], arm, loc=wrist + o(0.016, -0.004, 0.0), scale=(1.3, 1.1, 0.9), seg=24)
     return arm
 
 # ------------------------------------------------------------------ instruments
@@ -239,16 +248,16 @@ def body_guitar_outline():
 def build_old_faithful(M):
     inst = L.empty('Instrument')
     P = dict(name='of', xj=0.075, xn=0.56, xb=-0.105, wb=0.056, wn=0.043, zt=0.031, frets=21, strings=6,
-             spread_b=0.026, spread_n=0.018, neck_col='#b06a2a', board_col='#2a1610', head_col='#b06a2a',
+             spread_b=0.026, spread_n=0.018, neck_col='#a8692e', board_col='#2a1710', head_col='#a8692e',
              string_r=[0.0013, 0.0012, 0.0011, 0.0010, 0.0009, 0.0009], elbow=(-0.22, 0.21, -0.03))
-    red = L.mat('of_body', '#c41c26', 0.35)
+    red = L.mat('of_body', '#9e1219', 0.10)
     L.slab('body', body_guitar_outline(), 0.044, 0.011, red, inst)
-    guard = L.mat('of_guard', '#d9caa0', 0.35)
+    guard = L.mat('of_guard', '#d4c49a', 0.3)
     gp = L.chaikin([(-0.115, 0.055), (-0.06, 0.062), (0.02, 0.055), (0.085, 0.060), (0.11, 0.040), (0.10, -0.045), (0.07, -0.062),
                     (-0.02, -0.070), (-0.10, -0.068), (-0.125, -0.040), (-0.13, 0.02)], 3)
     L.slab('pickguard', gp, 0.0028, 0.0008, guard, inst, z0=0.022)
     # battered: bare wood worn through on the top edge where the arm rubs, chips on the horns, stickers
-    wood = L.mat('of_wear', '#e3b57a', 0.8)
+    wood = L.mat('of_wear', '#b98a55', 0.7)
     L.slab('wear_arm', L.chaikin([(-0.205, 0.07), (-0.16, 0.135), (-0.09, 0.15), (-0.06, 0.13), (-0.12, 0.118), (-0.18, 0.09)], 2),
            0.0008, 0.0, wood, inst, z0=0.0222)
     L.slab('wear_horn', L.chaikin([(0.16, 0.13), (0.195, 0.122), (0.19, 0.10), (0.17, 0.112)], 2), 0.0008, 0.0, wood, inst, z0=0.0222)
@@ -258,7 +267,7 @@ def build_old_faithful(M):
         a = math.pi / 2 + k * math.pi / 5
         rr = 0.022 if k % 2 == 0 else 0.010
         star.append((0.135 + rr * math.cos(a), -0.105 + rr * math.sin(a)))
-    L.slab('sticker_star', star, 0.0008, 0.0, L.mat('sticker_yellow', '#ffd83a', 0.5), inst, z0=0.0222)
+    L.slab('sticker_star', star, 0.0008, 0.0, L.mat('sticker_yellow', '#e8bf10', 0.4), inst, z0=0.0222)
     L.slab('sticker_smile', L.circle(0.014, 20, -0.150, -0.105), 0.0008, 0.0, L.mat('sticker_green', '#5fe06a', 0.5), inst, z0=0.0222)
     for i, (x, sl) in enumerate(((0.045, 0.0), (-0.012, 0.0), (-0.072, 0.12))):
         pu = L.slab('pickup_%d' % i, L.rrect(0.018, 0.070, 0.008, 3), 0.008, 0.0025, M['black'], inst, loc=(x, 0, 0.0245),
@@ -293,7 +302,7 @@ def build_twang_gun(M):
     L.slab('resonator', L.circle(R + 0.010, 64), 0.050, 0.016, res, inst, z0=-0.040)
     L.slab('resonator_inlay', L.circle(R + 0.006, 64), 0.003, 0.001, L.mat('bj_inlay', '#e9c46a', 0.4), inst, z0=-0.002)
     L.slab('flange', L.circle(R + 0.004, 64), 0.014, 0.005, M['chrome'], inst, z0=0.010)
-    head = L.mat('bj_head', '#e2d6b4', 0.7)
+    head = L.mat('bj_head', '#ddd3bb', 0.6)
     hoop = [((R - 0.006) * math.cos(math.radians(a)), (R - 0.006) * math.sin(math.radians(a)), 0.0352) for a in range(0, 368, 8)]
     L.tube('tension_hoop', hoop, 0.0048, M['chrome'], inst, sides=8)
     L.slab('drum_head', L.circle(R - 0.010, 64), 0.006, 0.0015, head, inst, z0=0.030)
@@ -339,7 +348,7 @@ def build_low_end(M):
     P = dict(name='bs', xj=0.105, xn=0.80, xb=-0.135, wb=0.064, wn=0.046, zt=0.033, frets=20, strings=4,
              spread_b=0.029, spread_n=0.019, neck_col='#a8642a', board_col='#2a1610', head_col='#a8642a',
              string_r=[0.0024, 0.0021, 0.0018, 0.0016], elbow=(-0.24, 0.22, -0.03), head_len=0.21)
-    body = L.mat('bs_body', '#5b34a8', 0.3)
+    body = L.mat('bs_body', '#3d2470', 0.38)
     pts = [(-0.27, 0), (-0.258, 0.105), (-0.20, 0.172), (-0.10, 0.178), (-0.02, 0.146), (0.04, 0.152), (0.13, 0.170), (0.215, 0.150),
            (0.232, 0.118), (0.205, 0.090), (0.150, 0.070), (0.150, 0.034), (0.150, -0.034), (0.158, -0.070), (0.180, -0.100),
            (0.178, -0.130), (0.130, -0.156), (0.05, -0.160), (-0.02, -0.150), (-0.10, -0.180), (-0.205, -0.175), (-0.258, -0.110)]
@@ -402,73 +411,63 @@ def key_matrix(obj, frame, m):
     obj.keyframe_insert('rotation_quaternion', frame=frame)
 
 def animate(weapon, inst, P, strings, pick, fret, M):
+    """Key poses on the timeline; the rendered frames are the timeline markers, several of them between keys so the
+    motion is smooth (Blender interpolates). Edit poses in Blender and re-render; markers can be moved or added
+    (names <state>_<n>, numbered from 0)."""
     sc = bpy.context.scene
     ps = POSES[weapon]
     rest = pose_matrix(Vector(ps['c']), Vector(ps['neck']), Vector(ps['top']))
     chest = Vector((0.0, 0.08, -0.40))
-    frames = {}
-    f = [1]
-
     pick_parts = [pick] + list(pick.children_recursive)
+    pick['rest'] = list(pick.location)
 
-    def frame(name, m, pick_off=(0, 0, 0), pick_rot=0.0, glow=0.0, thick=1.0, hide_pick=False):
-        fr = f[0]
-        f[0] += 1
+    def key(fr, m, pick_off=(0, 0, 0), pick_rot=0.0, glow=0.0, thick=1.0, hide_pick=False):
         key_matrix(inst, fr, m)
         pick.rotation_mode = 'XYZ'
-        L.key(pick, fr, loc=Vector(pick.get('rest', pick.location[:])) + Vector(pick_off), rot=(pick_rot, 0, 0))
+        L.key(pick, fr, loc=Vector(pick['rest']) + Vector(pick_off), rot=(pick_rot, 0, 0))
         L.key_emit(M['strings'], fr, glow)
-        for s in strings:
-            L.key(s, fr, scale=(1, thick, thick))
+        for st in strings:
+            L.key(st, fr, scale=(1, thick, thick))
         for o in pick_parts:  # the picking arm lets go during the big swing
             o.hide_render = hide_pick
-            o.hide_viewport = hide_pick
             o.keyframe_insert('hide_render', frame=fr)
-            o.keyframe_insert('hide_viewport', frame=fr)
-        sc.timeline_markers.new(name, frame=fr)
-        frames[name] = fr
 
-    pick['rest'] = list(pick.location)
+    def marks(state, frames):
+        for i, fr in enumerate(frames):
+            sc.timeline_markers.new('%s_%d' % (state, i), frame=fr)
+
     t = lambda m, d: Matrix.Translation(Vector(d)) @ m
-    # idle: breathing
-    frame('idle_0', rest)
-    frame('idle_1', rotate_about(t(rest, (0, 0, -0.006)), (0, 1, 0), 0.6, chest))
-    # fire: strum (pick sweeps from the bass side across to the treble side), strings flash, small recoil
-    f[0] = 11
-    frame('fire_0', rotate_about(t(rest, (0, -0.004, 0.004)), (0, 1, 0), -0.8, chest), pick_off=(0.004, 0.030, 0.012),
-          pick_rot=math.radians(8), glow=3.0, thick=1.6)
-    frame('fire_1', rotate_about(t(rest, (0.004, -0.022, -0.012)), (0, 1, 0), 1.5, chest), pick_off=(0.0, -0.008, -0.004),
-          pick_rot=math.radians(-6), glow=9.0, thick=2.6)
-    frame('fire_2', rotate_about(t(rest, (0.003, -0.014, -0.008)), (0, 1, 0), 1.0, chest), pick_off=(-0.004, -0.045, 0.004),
-          pick_rot=math.radians(-14), glow=5.0, thick=2.0)
-    frame('fire_3', t(rest, (0.0, -0.005, -0.003)), pick_off=(0.0, -0.022, 0.012), pick_rot=math.radians(-6), glow=1.5, thick=1.3)
+    breathe = rotate_about(t(rest, (0, 0, -0.006)), (0, 1, 0), 0.6, chest)
+    # idle: breathing loop (1 -> 5 is a full cycle)
+    key(1, rest); key(3, breathe); key(5, rest)
+    marks('idle', [1, 2, 3, 4])
+    # fire: strum. The pick sweeps from the bass strings across to the treble side, the strings flash and blur,
+    # small recoil, back to rest
+    key(10, rest)
+    key(11, rotate_about(t(rest, (0, -0.004, 0.004)), (0, 1, 0), -0.8, chest), pick_off=(0.004, 0.030, 0.012),
+        pick_rot=math.radians(8), glow=3.0, thick=1.6)
+    key(13, rotate_about(t(rest, (0.004, -0.022, -0.012)), (0, 1, 0), 1.5, chest), pick_off=(0.0, -0.008, -0.004),
+        pick_rot=math.radians(-6), glow=9.0, thick=2.4)
+    key(15, rotate_about(t(rest, (0.003, -0.014, -0.008)), (0, 1, 0), 1.0, chest), pick_off=(-0.004, -0.045, 0.004),
+        pick_rot=math.radians(-14), glow=5.0, thick=1.9)
+    key(17, t(rest, (0.0, -0.005, -0.003)), pick_off=(0.0, -0.022, 0.012), pick_rot=math.radians(-6), glow=1.5, thick=1.3)
+    key(19, rest)
+    marks('fire', [11, 12, 13, 14, 15, 17])
     # bash: pull back, swing the body up and forward at the screen like a club, then return
-    f[0] = 21
-    wind = rotate_about(t(rest, (0.06, -0.05, -0.05)), (0, 1, 0), 12, chest)
-    frame('bash_0', rotate_about(wind, (1, 0, 0), -8, chest))
+    wind = rotate_about(rotate_about(t(rest, (0.06, -0.05, -0.05)), (0, 1, 0), 12, chest), (1, 0, 0), -8, chest)
     up = pose_matrix(Vector((0.10, 0.34, -0.22)), Vector((-0.55, -0.55, -0.62)), Vector((0.1, -0.75, 0.6)))
-    frame('bash_1', up, hide_pick=True)
     hit = pose_matrix(Vector((0.02, 0.42, -0.10)), Vector((-0.35, -0.62, -0.70)), Vector((0.05, -0.8, 0.55)))
-    frame('bash_2', hit, hide_pick=True)
-    frame('bash_3', pose_matrix(Vector((0.08, 0.36, -0.26)), Vector((-0.7, -0.2, -0.3)), Vector((0.05, 0.2, 0.95))), hide_pick=True)
-    frame('bash_4', rotate_about(t(rest, (0.02, 0.0, -0.03)), (0, 1, 0), 5, chest))
+    back = pose_matrix(Vector((0.08, 0.36, -0.26)), Vector((-0.7, -0.2, -0.3)), Vector((0.05, 0.2, 0.95)))
+    key(21, rest); key(23, wind); key(25, up, hide_pick=True); key(27, hit, hide_pick=True); key(29, back, hide_pick=True)
+    key(31, rotate_about(t(rest, (0.02, 0.0, -0.03)), (0, 1, 0), 5, chest)); key(33, rest)
+    marks('bash', [22, 23, 25, 26, 27, 29, 31])
     # raise: comes up from below (raise_0 lowest; the last raise frame is the idle pose)
-    f[0] = 31
-    frame('raise_0', rotate_about(t(rest, (0.05, -0.02, -0.30)), (0, 1, 0), 18, chest))
-    frame('raise_1', rotate_about(t(rest, (0.02, -0.01, -0.12)), (0, 1, 0), 7, chest))
-    frame('raise_2', rest)
+    key(41, rotate_about(t(rest, (0.05, -0.02, -0.30)), (0, 1, 0), 18, chest))
+    key(43, rotate_about(t(rest, (0.02, -0.01, -0.12)), (0, 1, 0), 7, chest))
+    key(45, rest)
+    marks('raise', [41, 42, 43, 45])
     sc.frame_start = 1
-    sc.frame_end = f[0] - 1
-    for obj in [inst, pick] + strings:
-        ad = obj.animation_data
-        if ad and ad.action:
-            try:
-                for fc in ad.action.fcurves:
-                    for kp in fc.keyframe_points:
-                        kp.interpolation = 'LINEAR'
-            except AttributeError:
-                pass
-    return frames
+    sc.frame_end = 45
 
 def build(weapon, force=False):
     prot = L.load_protect()

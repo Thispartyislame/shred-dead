@@ -98,6 +98,11 @@ SD.audio = SD.audio || {};
   var MODELS = {
     electric: { name: 'electric', dur: 1.4, t60: 1.6, bright: 0.85, pick: 0.12, damp: 0.6 },
     mute:     { name: 'mute', dur: 0.22, t60: 0.14, bright: 0.45, pick: 0.15, damp: 1 },   // palm-muted chug
+    chug:     { name: 'chug', dur: 0.5, t60: 0.35, bright: 0.6, pick: 0.13, damp: 0.9 },     // band rhythm, take A
+    chug2:    { name: 'chug2', dur: 0.5, t60: 0.35, bright: 0.62, pick: 0.11, damp: 0.9 },   // take B (other seed)
+    open:     { name: 'open', dur: 2.0, t60: 2.2, bright: 0.85, pick: 0.12, damp: 0.6 },
+    open2:    { name: 'open2', dur: 2.0, t60: 2.2, bright: 0.8, pick: 0.14, damp: 0.6 },
+    bassp:    { name: 'bassp', dur: 1.2, t60: 1.2, bright: 0.55, pick: 0.18, damp: 0.9 },  // picked bass
     banjo:    { name: 'banjo', dur: 0.55, t60: 0.45, bright: 0.6, pick: 0.08, damp: 0.25 },
     bass:     { name: 'bass', dur: 1.6, t60: 1.8, bright: 0.35, pick: 0.2, damp: 1 },
     uke:      { name: 'uke', dur: 0.6, t60: 0.5, bright: 0.7, pick: 0.2, damp: 0.8 },
@@ -222,6 +227,71 @@ SD.audio = SD.audio || {};
     noise(rig, t, { dur: 0.03, gain: 0.35 * vel, filter: { type: 'bandpass', f: 3200, q: 4 } }, dest);
   }
 
+  // ---- Metal kit (band) ------------------------------------------------------------------------------------
+  // Punchy kick: beater click + pitched body; `tight` (double kick) shortens the body so 16ths stay defined.
+  function mkick(rig, t, vel, dest, tight) {
+    tone(rig, t, { type: 'sine', f0: 150, f1: 48, glide: 0.045, dur: tight ? 0.16 : 0.3, gain: 1.0 * vel, a: 0.001 }, dest);
+    tone(rig, t, { type: 'triangle', f0: 2400, f1: 900, glide: 0.01, dur: 0.012, gain: 0.25 * vel, a: 0.0005 }, dest);
+    noise(rig, t, { dur: 0.01, gain: 0.35 * vel, filter: { type: 'highpass', f: 3500 } }, dest);
+  }
+  // Tight snare with crack: short body, bright snappy noise, a click on top.
+  function msnare(rig, t, vel, dest) {
+    tone(rig, t, { type: 'triangle', f0: 240, f1: 185, glide: 0.04, dur: 0.09, gain: 0.55 * vel }, dest);
+    noise(rig, t, { dur: 0.15, gain: 0.6 * vel, filter: { type: 'bandpass', f: 2600, q: 0.7 }, filter2: { type: 'highpass', f: 1200 } }, dest);
+    noise(rig, t, { dur: 0.018, gain: 0.45 * vel, filter: { type: 'highpass', f: 5000 } }, dest);
+  }
+  // China: trashy, honky; choke = grabbed by the hand right after the hit.
+  function china(rig, t, vel, dest, choke) {
+    noise(rig, t, { dur: choke ? 0.14 : 1.1, gain: 0.32 * vel, filter: { type: 'bandpass', f: 3800, q: 1.4 }, filter2: { type: 'peaking', f: 5200, q: 3 } }, dest);
+    tone(rig, t, { type: 'square', f0: 540, dur: choke ? 0.1 : 0.5, gain: 0.03 * vel, filter: { type: 'bandpass', f: 3000, q: 2 } }, dest);
+  }
+  function mcrash(rig, t, vel, dest, choke) {
+    noise(rig, t, { dur: choke ? 0.16 : 1.8, gain: 0.3 * vel, filter: { type: 'highpass', f: 4200 }, filter2: { type: 'peaking', f: 6500, q: 0.8 } }, dest);
+  }
+  function ride(rig, t, vel, dest) {
+    tone(rig, t, { type: 'square', f0: 3100, dur: 0.05, gain: 0.03 * vel, filter: { type: 'bandpass', f: 3100, q: 6 } }, dest);
+    noise(rig, t, { dur: 0.5, gain: 0.1 * vel, filter: { type: 'highpass', f: 6000 }, filter2: { type: 'peaking', f: 9000, q: 1.5 } }, dest);
+  }
+
+  // ---- Amps (persistent chains, one per band): every note of a part goes through the same amp, like a real rig ----
+  // Rhythm guitar: tight low-cut before the clipper, two stacked gain stages, scooped-but-not-dead mids, 4x12 cab.
+  function guitarAmp(rig, dest, pan) {
+    var c = rig.ctx, inp = c.createGain(), out = c.createGain();
+    var ws1 = c.createWaveShaper(); ws1.curve = driveCurve(rig, 3.5); ws1.oversample = '2x';
+    var ws2 = c.createWaveShaper(); ws2.curve = driveCurve(rig, 9); ws2.oversample = '2x';
+    var mid = c.createGain(); mid.gain.value = 1.4;
+    var nodes = [inp, filt(rig, 'highpass', 150, 0.7), filt(rig, 'peaking', 900, 0.8, 4), ws1, filt(rig, 'highpass', 70, 0.7), mid, ws2,
+      filt(rig, 'peaking', 480, 0.7, -5), filt(rig, 'peaking', 1800, 1, 2.5), filt(rig, 'highpass', 75, 0.8),
+      filt(rig, 'lowpass', 5200, 1.1), filt(rig, 'lowpass', 7500, 0.6), out];
+    chain(nodes);
+    out.gain.value = 0.16;
+    if (c.createStereoPanner) { var p = c.createStereoPanner(); p.pan.value = pan || 0; out.connect(p); p.connect(dest); }
+    else out.connect(dest);
+    return { input: inp, out: out };
+  }
+  // Bass: clean low end in parallel with a distorted, mid-pushed top (locked with the kick).
+  function bassAmp(rig, dest) {
+    var c = rig.ctx, inp = c.createGain(), out = c.createGain(), clean = c.createGain(), dirt = c.createGain();
+    var ws = c.createWaveShaper(); ws.curve = driveCurve(rig, 7); ws.oversample = '2x';
+    chain([inp, filt(rig, 'lowpass', 160, 0.7), clean, out]); clean.gain.value = 1.3;
+    chain([inp, filt(rig, 'highpass', 220, 0.7), ws, filt(rig, 'peaking', 1000, 1, 3), filt(rig, 'lowpass', 2600, 0.8), dirt, out]); dirt.gain.value = 0.22;
+    out.gain.value = 0.9; out.connect(dest);
+    return { input: inp, out: out };
+  }
+  // A note into a persistent amp: KS buffer, enveloped; palm mutes get a quick damp, chokes a hard stop.
+  // o: { model, midi, vel, dur (s), detune (cents), damp (s release), lp (palm-mute pre-filter Hz) }
+  function ampNote(rig, amp, t, o) {
+    var c = rig.ctx, buf = pluckBuffer(rig, MODELS[o.model] || MODELS.electric, o.midi);
+    var s = c.createBufferSource(); s.buffer = buf; if (o.detune) s.detune.value = o.detune;
+    var g = c.createGain(), vel = o.vel == null ? 0.7 : o.vel, end = t + Math.min(o.dur, buf.duration);
+    g.gain.setValueAtTime(vel, t);
+    g.gain.setValueAtTime(vel, end);
+    g.gain.setTargetAtTime(0.0001, end, o.damp || 0.02);
+    if (o.lp) { var f = filt(rig, 'lowpass', o.lp, 0.7); s.connect(f); f.connect(g); } else s.connect(g);
+    g.connect(amp.input);
+    s.start(t); stopAfter(rig, s, end + (o.damp || 0.02) * 6 + 0.02);
+  }
+
   // ---- Positional output --------------------------------------------------------------------------------
   // Equal-power pan + distance rolloff relative to the listener ({x,y,z,angle}). Updated per frame while alive.
   function spatial(rig, pos, listener, dest) {
@@ -261,5 +331,6 @@ SD.audio = SD.audio || {};
 
   A.synth = { duck: duck, Lcg: Lcg, makeRig: makeRig, driveCurve: driveCurve, renderPluck: renderPluck, pluckBuffer: pluckBuffer,
     MODELS: MODELS, tone: tone, noise: noise, pluck: pluck, filt: filt, env: env,
-    kick: kick, snare: snare, hat: hat, crash: crash, tom: tom, sticks: sticks, spatial: spatial, placeSpatial: placeSpatial };
+    kick: kick, snare: snare, hat: hat, crash: crash, tom: tom, sticks: sticks,
+    mkick: mkick, msnare: msnare, china: china, mcrash: mcrash, ride: ride, guitarAmp: guitarAmp, bassAmp: bassAmp, ampNote: ampNote, spatial: spatial, placeSpatial: placeSpatial };
 })(SD.audio);

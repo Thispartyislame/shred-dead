@@ -68,12 +68,14 @@ SD.audio = SD.audio || {};
 
   function Picker() { this.state = {}; }
   // Returns {notes:[midi...], root, velocity}. `t` = song time (SD.world.time). Never waits for the beat.
-  Picker.prototype.pick = function (song, instrument, intensity, t) {
+  // `override` {root: pitch class, name}: during a breakdown every shot lands on the breakdown root (its octaves),
+  // so firing joins the chugs.
+  Picker.prototype.pick = function (song, instrument, intensity, t, override) {
     var r = RIFF[instrument] || RIFF.electric;
     var st = this.state[instrument] || (this.state[instrument] = { seq: 0, last: -99 });
     if (t - st.last > 0.6 || t < st.last) st.seq = 0;          // a fresh shot starts on the chord root
     st.last = t;
-    var chord = chordAt(song, t);
+    var chord = override ? { name: override.name, root: override.root, pcs: [override.root], tones: [0] } : chordAt(song, t);
     var tones = chordTones(song, chord, r.low, r.high);
     var base = rootIndex(tones, chord);
     var step = r.pat[st.seq % r.pat.length];

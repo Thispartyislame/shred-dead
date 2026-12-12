@@ -34,7 +34,8 @@ def hexrgb(h):
     return (lin[0], lin[1], lin[2], 1.0)
 
 
-def mat(name, color, rough=0.6, emit=None, emit_strength=1.0, pattern=None, color2=None, scale=10.0, metal=0.0, colors=None):
+def mat(name, color, rough=0.6, emit=None, emit_strength=1.0, pattern=None, color2=None, scale=10.0, metal=0.0, colors=None,
+        ss=0.0, coat=0.0, bump=0.0, bump_scale=200.0, grime=0.0, rough_var=0.0):
     """Principled material. pattern: None | 'stripes' | 'hstripes' | 'plaid' | 'checker' | 'dots' | 'noise' (mixes
     color and color2 with a procedural texture in object space, so it stays put while the model moves)."""
     m = bpy.data.materials.get(name)
@@ -53,6 +54,7 @@ def mat(name, color, rough=0.6, emit=None, emit_strength=1.0, pattern=None, colo
         e = hexrgb(emit)
         bsdf.inputs['Emission Color'].default_value = e
         bsdf.inputs['Emission Strength'].default_value = emit_strength
+    _pbr_extras(m, bsdf, ss, coat, bump, bump_scale, rough_var)
     if pattern:
         c2 = hexrgb(color2 or '#000000')
         tc = nt.nodes.new('ShaderNodeTexCoord')
@@ -143,6 +145,8 @@ def mat(name, color, rough=0.6, emit=None, emit_strength=1.0, pattern=None, colo
                 els[i].color = hexrgb(c)
             nt.links.new(wv.outputs['Fac'], cr.inputs['Fac'])
             nt.links.new(cr.outputs['Color'], bsdf.inputs['Base Color'])
+            if grime:
+                _grime(m, bsdf, grime)
             return m
         elif pattern == 'burst':  # sunburst: `colors` from the middle of the part out to its edge (Generated coords)
             tc2 = nt.nodes.new('ShaderNodeTexCoord')
@@ -164,6 +168,8 @@ def mat(name, color, rough=0.6, emit=None, emit_strength=1.0, pattern=None, colo
                 els[i].color = hexrgb(c)
             nt.links.new(gr.outputs['Fac'], cr.inputs['Fac'])
             nt.links.new(cr.outputs['Color'], bsdf.inputs['Base Color'])
+            if grime:
+                _grime(m, bsdf, grime)
             return m
         elif pattern == 'noise':
             n = nt.nodes.new('ShaderNodeTexNoise')
@@ -177,7 +183,73 @@ def mat(name, color, rough=0.6, emit=None, emit_strength=1.0, pattern=None, colo
             fac = cr.outputs['Color']
         nt.links.new(fac, mix.inputs['Factor'])
         nt.links.new(mix.outputs['Result'], bsdf.inputs['Base Color'])
+    if grime:
+        _grime(m, bsdf, grime)
     return m
+
+
+def _set(bsdf, names, v):
+    for n in names:
+        if n in bsdf.inputs:
+            bsdf.inputs[n].default_value = v
+            return
+
+
+def _pbr_extras(m, bsdf, ss, coat, bump, bump_scale, rough_var):
+    """Subsurface (skin), clear coat (lacquer), fine bump (fabric weave, pores) and roughness variation."""
+    nt = m.node_tree
+    if ss:
+        _set(bsdf, ('Subsurface Weight', 'Subsurface'), ss)
+        _set(bsdf, ('Subsurface Scale',), 0.01)
+    if coat:
+        _set(bsdf, ('Coat Weight', 'Clearcoat'), coat)
+        _set(bsdf, ('Coat Roughness', 'Clearcoat Roughness'), 0.05)
+    if bump or rough_var:
+        tc = nt.nodes.new('ShaderNodeTexCoord')
+        nz = nt.nodes.new('ShaderNodeTexNoise')
+        nz.inputs['Scale'].default_value = bump_scale
+        nz.inputs['Detail'].default_value = 4.0
+        nt.links.new(tc.outputs['Object'], nz.inputs['Vector'])
+        if bump:
+            bp = nt.nodes.new('ShaderNodeBump')
+            bp.inputs['Strength'].default_value = bump
+            bp.inputs['Distance'].default_value = 0.002
+            nt.links.new(nz.outputs['Fac'], bp.inputs['Height'])
+            nt.links.new(bp.outputs['Normal'], bsdf.inputs['Normal'])
+        if rough_var:
+            mr = nt.nodes.new('ShaderNodeMapRange')
+            mr.inputs['To Min'].default_value = max(0.0, bsdf.inputs['Roughness'].default_value - rough_var)
+            mr.inputs['To Max'].default_value = min(1.0, bsdf.inputs['Roughness'].default_value + rough_var)
+            nt.links.new(nz.outputs['Fac'], mr.inputs['Value'])
+            nt.links.new(mr.outputs['Result'], bsdf.inputs['Roughness'])
+
+
+def _grime(m, bsdf, amount):
+    """Darken the base colour in blotches (dirt, wear): multiply by a low-frequency noise."""
+    nt = m.node_tree
+    src = bsdf.inputs['Base Color'].links[0].from_socket if bsdf.inputs['Base Color'].is_linked else None
+    base = tuple(bsdf.inputs['Base Color'].default_value)
+    tc = nt.nodes.new('ShaderNodeTexCoord')
+    nz = nt.nodes.new('ShaderNodeTexNoise')
+    nz.inputs['Scale'].default_value = 9.0
+    nz.inputs['Detail'].default_value = 6.0
+    nt.links.new(tc.outputs['Object'], nz.inputs['Vector'])
+    cr = nt.nodes.new('ShaderNodeValToRGB')
+    cr.color_ramp.elements[0].position = 0.35
+    cr.color_ramp.elements[0].color = (1 - amount, 1 - amount * 0.95, 1 - amount * 0.9, 1)
+    cr.color_ramp.elements[1].position = 0.65
+    cr.color_ramp.elements[1].color = (1, 1, 1, 1)
+    nt.links.new(nz.outputs['Fac'], cr.inputs['Fac'])
+    mul = nt.nodes.new('ShaderNodeMix')
+    mul.data_type = 'RGBA'
+    mul.blend_type = 'MULTIPLY'
+    mul.inputs['Factor'].default_value = 1.0
+    if src is not None:
+        nt.links.new(src, mul.inputs['A'])
+    else:
+        mul.inputs['A'].default_value = base
+    nt.links.new(cr.outputs['Color'], mul.inputs['B'])
+    nt.links.new(mul.outputs['Result'], bsdf.inputs['Base Color'])
 
 
 def emissive(name, color, strength=1.0):

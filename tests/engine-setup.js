@@ -127,6 +127,8 @@ async function openEngine(opts = {}) {
   await page.waitForFunction(() => SD.ready, null, { timeout: 4000 }).catch(() => {});
   await page.evaluate(async ({ level, art }) => {
     await SD.engine.init(document.getElementById('view'));
+    SD.settings.resScale = 0.5; // 640x360 internal: SwiftShader speed; tests use 640x360 screen coordinates
+    SD.engine.applySettings();
     // eslint-disable-next-line no-new-func
     const assets = new Function('return (' + art + ')()')();
     await SD.engine.loadAtlases(assets);

@@ -79,25 +79,153 @@ def srgb(hexstr):
         out.append(c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4)
     return (out[0], out[1], out[2], 1.0)
 
-def mat(name, color, rough=0.6, metal=0.0, emit=None, emit_strength=0.0, outline=True):
-    """Principled material (what Steve sees and edits). `outline=False` means thin parts (strings, frets) that do
-    not draw ink lines on what is behind them."""
+# Material kind per name (build.py fills this): decides the procedural surface detail (colour variation, roughness
+# breakup and bump) so the renders read as real materials. Unknown names get 'plastic'.
+KINDS = {}
+
+def _n(nt, t, loc, **kw):
+    n = nt.nodes.new(t)
+    n.location = loc
+    for k, v in kw.items():
+        if hasattr(n, k):
+            setattr(n, k, v)
+        else:  # an input socket, e.g. detail=4 -> 'Detail'
+            n.inputs[k.replace('_', ' ').title()].default_value = v
+    return n
+
+def _mix(nt, a, b, fac, loc, blend='MIX'):
+    """Colour mix node: a, b are sockets or rgba tuples, fac socket or float. Returns the colour output."""
+    m = _n(nt, 'ShaderNodeMix', loc, data_type='RGBA', blend_type=blend)
+    for idx, v in ((6, a), (7, b)):
+        if isinstance(v, tuple):
+            m.inputs[idx].default_value = v
+        else:
+            nt.links.new(v, m.inputs[idx])
+    if isinstance(fac, (int, float)):
+        m.inputs[0].default_value = fac
+    else:
+        nt.links.new(fac, m.inputs[0])
+    return m.outputs[2]
+
+def _tex(nt, kind, loc, scale, coord, stretch=(1, 1, 1), **kw):
+    """Procedural texture in object space (metres), optionally stretched along axes (grain, scratches, windings)."""
+    mp = _n(nt, 'ShaderNodeMapping', (loc[0] - 200, loc[1]))
+    mp.inputs['Scale'].default_value = stretch
+    nt.links.new(coord, mp.inputs['Vector'])
+    t = _n(nt, kind, loc, **kw)
+    nt.links.new(mp.outputs[0], t.inputs['Vector'])
+    t.inputs['Scale'].default_value = scale
+    return t
+
+def _range(nt, src, a, b, lo, hi, loc):
+    r = _n(nt, 'ShaderNodeMapRange', loc)
+    nt.links.new(src, r.inputs['Value'])
+    r.inputs['From Min'].default_value = a; r.inputs['From Max'].default_value = b
+    r.inputs['To Min'].default_value = lo; r.inputs['To Max'].default_value = hi
+    return r.outputs['Result']
+
+def mat(name, color, rough=0.6, metal=0.0, emit=None, emit_strength=0.0, outline=True, kind=None):
+    """Principled PBR material (what Steve sees and edits in Blender) with procedural detail for its kind:
+    lacquer (gloss paint with pick scratches), wood, rosewood, satin, metal, string (wound), leather, glove, skin,
+    plastic, head (frosted drum head), paper. The renderer reads Base Color, Roughness and Normal from it."""
     m = bpy.data.materials.get(name)
     if m:
         return m
+    kind = kind or KINDS.get(name, 'plastic')
     m = bpy.data.materials.new(name)
     try:
         m.use_nodes = True
     except Exception:
         pass
-    p = next(n for n in m.node_tree.nodes if n.type == 'BSDF_PRINCIPLED')
-    p.inputs['Base Color'].default_value = srgb(color)
+    nt = m.node_tree
+    p = next(n for n in nt.nodes if n.type == 'BSDF_PRINCIPLED')
+    base = srgb(color)
+    p.inputs['Base Color'].default_value = base
     p.inputs['Roughness'].default_value = rough
     p.inputs['Metallic'].default_value = metal
     p.inputs['Emission Color'].default_value = srgb(emit or color)
     p.inputs['Emission Strength'].default_value = emit_strength
-    m.diffuse_color = srgb(color)
+    if kind == 'skin':
+        p.inputs['Subsurface Weight'].default_value = 0.15
+        p.inputs['Subsurface Radius'].default_value = (1.0, 0.35, 0.2)
+    m.diffuse_color = base
+    m['sd_kind'] = kind
     m['sd_outline'] = 1 if outline else 0
+    co = _n(nt, 'ShaderNodeTexCoord', (-1400, 0)).outputs['Object']
+    dark = tuple([c * 0.72 for c in base[:3]] + [1.0])
+    lite = tuple([min(1.0, c * 1.18) for c in base[:3]] + [1.0])
+    height = None
+    bump_strength, bump_dist = 0.3, 0.0005
+    if kind == 'lacquer':
+        n1 = _tex(nt, 'ShaderNodeTexNoise', (-900, 300), 6.0, co, detail=4.0)
+        p_col = _mix(nt, dark, lite, _range(nt, n1.outputs['Factor'], 0.35, 0.65, 0.35, 0.6, (-700, 300)), (-500, 300))
+        # pick scratches: two sets of fine stretched streaks, roughness goes up and the surface dips along them
+        s1 = _tex(nt, 'ShaderNodeTexNoise', (-900, -100), 40.0, co, stretch=(1, 30, 1), detail=2.0)
+        s2 = _tex(nt, 'ShaderNodeTexNoise', (-900, -400), 40.0, co, stretch=(25, 1, 1), detail=2.0)
+        mx = _n(nt, 'ShaderNodeMath', (-700, -250), operation='MAXIMUM')
+        nt.links.new(_range(nt, s1.outputs['Factor'], 0.62, 0.70, 0, 1, (-750, -100)), mx.inputs[0])
+        nt.links.new(_range(nt, s2.outputs['Factor'], 0.63, 0.70, 0, 1, (-750, -400)), mx.inputs[1])
+        nt.links.new(_range(nt, mx.outputs[0], 0, 1, rough, rough + 0.35, (-500, -250)), p.inputs['Roughness'])
+        nt.links.new(p_col, p.inputs['Base Color'])
+        height = mx.outputs[0]; bump_strength, bump_dist = -0.25, 0.0002
+    elif kind in ('wood', 'rosewood', 'satin'):
+        st = (1, 18, 18) if kind != 'satin' else (1, 1, 1)
+        w = _tex(nt, 'ShaderNodeTexWave', (-900, 300), 30.0 if kind != 'satin' else 4.0, co, stretch=st,
+                 wave_type='BANDS', bands_direction='X')
+        w.inputs['Distortion'].default_value = 6.0; w.inputs['Detail'].default_value = 3.0
+        n1 = _tex(nt, 'ShaderNodeTexNoise', (-900, 0), 40.0, co, stretch=(0.2, 3, 3), detail=6.0)
+        f = _n(nt, 'ShaderNodeMath', (-650, 200), operation='MULTIPLY')
+        nt.links.new(w.outputs['Factor'], f.inputs[0]); nt.links.new(n1.outputs['Factor'], f.inputs[1])
+        amt = 0.85 if kind != 'satin' else 0.35
+        nt.links.new(_mix(nt, dark, lite, _range(nt, f.outputs[0], 0.0, 0.6, 0.5 - amt / 2, 0.5 + amt / 2, (-500, 200)), (-300, 300)),
+                     p.inputs['Base Color'])
+        nt.links.new(_range(nt, n1.outputs['Factor'], 0.3, 0.7, rough - 0.08, rough + 0.12, (-500, -100)), p.inputs['Roughness'])
+        height = f.outputs[0]; bump_strength, bump_dist = 0.15, 0.0003
+    elif kind in ('metal', 'string'):
+        n1 = _tex(nt, 'ShaderNodeTexNoise', (-900, 0), 120.0, co, detail=5.0)
+        nt.links.new(_range(nt, n1.outputs['Factor'], 0.3, 0.75, rough, rough + 0.3, (-600, -100)), p.inputs['Roughness'])
+        nt.links.new(_mix(nt, dark, base, _range(nt, n1.outputs['Factor'], 0.3, 0.7, 0.6, 1.0, (-600, 200)), (-300, 300)),
+                     p.inputs['Base Color'])
+        if kind == 'string':  # windings around the string's own axis (local X)
+            w = _tex(nt, 'ShaderNodeTexWave', (-900, -300), 1400.0, co, wave_type='BANDS', bands_direction='X')
+            height = w.outputs['Factor']; bump_strength, bump_dist = 0.6, 0.0002
+        else:
+            height = n1.outputs['Factor']; bump_strength, bump_dist = 0.05, 0.0002
+    elif kind in ('leather', 'glove'):
+        sc = 55.0 if kind == 'leather' else 140.0
+        v = _tex(nt, 'ShaderNodeTexVoronoi', (-900, 300), sc, co, stretch=(1, 1, 1), feature='DISTANCE_TO_EDGE')
+        c = _tex(nt, 'ShaderNodeTexNoise', (-900, 0), 9.0, co, stretch=(3, 1, 1), detail=3.0)   # big creases
+        f = _n(nt, 'ShaderNodeMath', (-650, 150), operation='MULTIPLY')
+        nt.links.new(_range(nt, v.outputs['Distance'], 0.0, 0.08, 0.6, 1.0, (-700, 300)), f.inputs[0])
+        nt.links.new(_range(nt, c.outputs['Factor'], 0.35, 0.65, 0.7, 1.0, (-700, 0)), f.inputs[1])
+        nt.links.new(_mix(nt, dark, lite, _range(nt, c.outputs['Factor'], 0.3, 0.7, 0.2, 0.55, (-500, -150)), (-300, 300)),
+                     p.inputs['Base Color'])
+        nt.links.new(_range(nt, c.outputs['Factor'], 0.3, 0.7, rough + 0.15, rough - 0.1, (-500, -300)), p.inputs['Roughness'])
+        height = f.outputs[0]; bump_strength, bump_dist = 0.5, 0.001
+    elif kind == 'skin':
+        n1 = _tex(nt, 'ShaderNodeTexNoise', (-900, 300), 30.0, co, detail=3.0)
+        nt.links.new(_mix(nt, base, srgb('#c97a62'), _range(nt, n1.outputs['Factor'], 0.4, 0.7, 0.0, 0.45, (-700, 300)), (-500, 300)),
+                     p.inputs['Base Color'])
+        pores = _tex(nt, 'ShaderNodeTexNoise', (-900, 0), 900.0, co, detail=2.0)
+        nt.links.new(_range(nt, pores.outputs['Factor'], 0.3, 0.7, rough - 0.08, rough + 0.08, (-600, -100)), p.inputs['Roughness'])
+        height = pores.outputs['Factor']; bump_strength, bump_dist = 0.12, 0.0002
+    elif kind == 'head':
+        n1 = _tex(nt, 'ShaderNodeTexNoise', (-900, 300), 25.0, co, detail=6.0)
+        nt.links.new(_mix(nt, dark, lite, _range(nt, n1.outputs['Factor'], 0.3, 0.7, 0.25, 0.6, (-700, 300)), (-500, 300)),
+                     p.inputs['Base Color'])
+        fr = _tex(nt, 'ShaderNodeTexNoise', (-900, 0), 1500.0, co, detail=1.0)
+        height = fr.outputs['Factor']; bump_strength, bump_dist = 0.35, 0.0002
+    else:  # plastic, paper, stickers
+        n1 = _tex(nt, 'ShaderNodeTexNoise', (-900, 0), 60.0, co, detail=4.0)
+        nt.links.new(_range(nt, n1.outputs['Factor'], 0.3, 0.7, rough - 0.05, rough + 0.1, (-600, -100)), p.inputs['Roughness'])
+        height = n1.outputs['Factor']; bump_strength, bump_dist = 0.03, 0.0002
+    if height is not None:
+        b = _n(nt, 'ShaderNodeBump', (-250, -400))
+        b.inputs['Strength'].default_value = abs(bump_strength)
+        b.invert = bump_strength < 0
+        b.inputs['Distance'].default_value = bump_dist
+        nt.links.new(height, b.inputs['Height'])
+        nt.links.new(b.outputs['Normal'], p.inputs['Normal'])
     return m
 
 def link(obj, parent=None):

@@ -13,23 +13,31 @@
 (function () {
   var E = SD.engine = SD.engine || {};
   var MAX_LIGHTS = 32;
-  var BASE_W = 640, BASE_H = 360;
+  var BASE_W = 1280, BASE_H = 720;   // internal resolution at resScale 1 (C2)
   var FLOATS = 13; // pos3 uvw3 nrm3 col3 flag1
   var PITCH_MAX = 35 * Math.PI / 180;
   // Sprite / view-model shading. Build 1 lit every sprite pixel with a flat 0.9 per light. Normal maps keep that as the
   // base and add SPR_SHAPE * N.(L) relative to the art's average normal (uNAvg), so a normal-mapped sprite is as bright
-  // on average as the same sprite lit flat (no darker club), while pixels facing a light get brighter and pixels
-  // facing away get darker. Sprites without normals (null page) get exactly the build-1 term.
-  var SPR_BASE = 0.9, SPR_SHAPE = 0.55, SPR_MIN = 0.2;
+  // on average as the same sprite lit flat, while pixels facing a light get brighter and pixels facing away get
+  // darker. Sprites without normals (null page) get exactly the flat term. A rim term (RIM_K) from lights behind or
+  // beside a sprite lights its silhouette edge (art bible value rule: characters read against the floor).
+  var SPR_BASE = 0.9, SPR_SHAPE = 0.55, SPR_MIN = 0.2, RIM_K = 0.6;
   var SPR_NAVG = [0, 0.03, 0.72];   // average camera-space normal of the packed Blender sprites (measured)
   var VIEW_NAVG = [0, 0.3, 0.7];    // view models are seen from above: their normals lean up
-  var VIEW_SPEC = 0.1;    // view-model specular strength (only with a normal map): a small highlight
   var VIEW_FILL = 0.1;    // view-model fill light added to the room's ambient
-  var VIEW_MAX = 1.2;     // view-model light cap: it sits right under the lights, so keep its colours from clipping
+  var VIEW_MAX = 1.6;     // view-model diffuse light cap: it sits right under the lights, keep its colours
+  var EMISSIVE = 2.5;     // fullbright sprites (bolts, neon) glow above 1.0 so they bloom
+  var DEF_ROUGH = 0.8;    // roughness where no map is given (C6)
+  // HDR post: exposure (level.exposure overrides), bloom (quarter res), AgX tone map, black floor ~#0d0b0a.
+  var EXPOSURE = 1.6, BLOOM_T = 1.0, BLOOM_K = 0.35, VIGNETTE = 0.25;
+  var BLACK = [13 / 255, 11 / 255, 10 / 255];
+  var MEM_WARN_MB = 384;
 
-  var gl, canvas, prog, post, U = {}, PU = {};
-  var texArray, texNArray, spr = null, view = null, maskTex, fbo, fboTex, fboDepth, fboW = 0, fboH = 0;
-  var texIndex = {}, fallbackLayer = 0;
+  var gl, canvas, prog, post, bright, blur, U = {}, PU = {}, BU = {}, LU = {};
+  var texArray, texNArray, texRArray, spr = null, view = null, maskTex;
+  var fboW = 0, fboH = 0, T = {};   // render targets: T.ms (MSAA scene), T.hdr (resolved), T.b0/T.b1 (bloom)
+  var caps = { float: false, msaa: 0, aniso: null, maxAniso: 1 };
+  var texIndex = {}, fallbackLayer = 0, texMem = { textures: 0, sprites: 0, view: 0 };
   var staticBuf, staticCount = 0, dynBuf, glassBuf, sprBuf, viewBuf, vao = {}, postVao;
   var maskW = 0, maskH = 0, maskData = null, flagTex, flagData = null, flagKey = null, flashId = 0;
   var dynArr = new Float32Array(FLOATS * 6 * 256), sprArr = new Float32Array(FLOATS * 6 * 256), glassArr = new Float32Array(FLOATS * 6 * 64), viewArr = new Float32Array(FLOATS * 6);
@@ -37,6 +45,8 @@
   var flashes = [];     // muzzle flashes {x,y,z,color,radius,intensity,t0}
   var screenFlash = null, shakeState = null;
   E.ready = false;
+  E.exposure = EXPOSURE;   // tunable at runtime (levels may set level.exposure as a multiplier)
+  E.bloom = BLOOM_K;
   E.stats = { drawCalls: 0, lights: 0, sprites: 0, cpuMs: 0 };
   E.images = {};        // decoded atlases (HTMLImageElement) for 2D canvas users (HUD)
 
@@ -50,45 +60,56 @@
     'void main(){ vPos=aPos; vUV=aUV; vNrm=aNrm; vCol=aCol; gl_Position=uVP*vec4(aPos,1.0); }'
   ].join('\n');
 
-  // Lighting: ambient (vertex colour) + every selected light whose bit is set in the fragment's cell mask, times its
-  // path-strength nibble, times a diffuse term from the per-pixel normal (contract C6 normal maps):
+  function f3(x) { return x.toFixed(4); }
+  // Scene shader, linear HDR out. Colour maps are premultiplied sRGB (un-premultiplied, then decoded here); lighting:
+  // ambient (vertex colour) + every selected light whose bit is set in the fragment's cell mask, times its
+  // path-strength nibble, with a per-pixel normal and roughness (contract C6):
   //  - world faces: tangent-space normal from uTexN; T = along u (viewer's right), B = up the wall / north on floors.
   //  - sprites (uMode 1) and the view model (3): camera-space normal from uSprN in basis uBR/uBU/uBF (right, up,
-  //    toward the camera); vNrm.z = -1 on mirrored frames flips x. Wrapped (half-Lambert-like) so the side away from a
-  //    light keeps some light, plus a small up/down tilt of the ambient. Flat normal maps reproduce build 1's look.
+  //    toward the camera); vNrm.z sign = mirror (flips x), |vNrm.z| > 1.5 = no normal map on that page.
+  //  - specular: GGX with Schlick Fresnel (F0 0.04), roughness from uTexR / uSprR.
+  // uMode: 0 world, 1 sprites, 2 glass (blended), 3 view model (blended). uA2C: alpha-to-coverage is on (MSAA).
   var FS = [
     '#version 300 es',
     'precision highp float; precision highp int; precision highp sampler2DArray; precision highp usampler2D;',
-    'uniform sampler2DArray uTex; uniform sampler2DArray uTexN; uniform sampler2DArray uSpr; uniform sampler2DArray uSprN;',
+    'uniform sampler2DArray uTex; uniform sampler2DArray uTexN; uniform sampler2DArray uTexR;',
+    'uniform sampler2DArray uSpr; uniform sampler2DArray uSprN; uniform sampler2DArray uSprR;',
     'uniform usampler2D uMask; uniform usampler2D uFlags;',
-    'uniform int uMode; uniform int uNumLights; uniform float uAlpha; uniform float uSpec;',
+    'uniform int uMode; uniform int uNumLights; uniform float uAlpha; uniform int uA2C; uniform float uOutScale;',
     'uniform vec3 uBR; uniform vec3 uBU; uniform vec3 uBF; uniform vec3 uNAvg;',
     'uniform vec4 uLPos[' + MAX_LIGHTS + ']; uniform vec4 uLCol[' + MAX_LIGHTS + ']; uniform vec4 uLExt[' + MAX_LIGHTS + '];',
     'uniform vec3 uCam; uniform vec3 uFogCol; uniform float uFogDen; uniform ivec2 uGrid;',
     'in vec3 vPos; in vec3 vUV; in vec3 vNrm; in vec4 vCol;',
     'out vec4 outColor;',
+    'const float PI = 3.14159265;',
     'float hash1(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233)))*43758.5453); }',
     'vec3 discoCol(float h){ h=fract(h)*6.0; return clamp(vec3(abs(h-3.0)-1.0, 2.0-abs(h-2.0), 2.0-abs(h-4.0)),0.0,1.0); }',
+    'vec3 lin(vec3 c){ return pow(max(c, vec3(0.0)), vec3(2.2)); }',
     'void main(){',
-    '  vec4 tex; bool sprite = uMode==1 || uMode==3; vec3 N; vec3 NA = vec3(0.0);',
+    '  vec4 tex; bool sprite = uMode==1 || uMode==3; vec3 N; vec3 NA = vec3(0.0); float rough = ' + f3(DEF_ROUGH) + '; bool shaped = false;',
     '  if (vCol.a > 1.5) { tex = vec4(1.0,0.0,1.0,1.0); N = sprite ? uBF : vNrm; NA = N; }',
     '  else if (sprite) {',
-    '    tex = texture(uSpr, vUV); if (tex.a < 0.5) discard;',
-    // vNrm.z: sign = mirror (flips the normal x), |z| > 1.5 = this page has no normal map (flat, build-1 lighting)
+    '    tex = texture(uSpr, vUV);',
+    '    if (tex.a < (uA2C==1 || uMode==3 ? 0.02 : 0.5)) discard;',
+    '    tex.rgb /= tex.a;',
     '    vec3 n = texture(uSprN, vUV).xyz*2.0-1.0; n.x *= sign(vNrm.z);',
     '    N = normalize(uBR*n.x + uBU*n.y + uBF*n.z);',
-    '    vec3 na = abs(vNrm.z) > 1.5 ? vec3(0.0,0.0,1.0) : uNAvg;',
+    '    shaped = abs(vNrm.z) < 1.5;',
+    '    vec3 na = shaped ? uNAvg : vec3(0.0,0.0,1.0);',
     '    NA = uBR*na.x + uBU*na.y + uBF*na.z;',
+    '    rough = texture(uSprR, vUV).r;',
     '  } else {',
-    '    tex = texture(uTex, vUV);',
+    '    tex = texture(uTex, vUV); if (tex.a > 0.004) tex.rgb /= tex.a;',
     '    vec3 n = texture(uTexN, vUV).xyz*2.0-1.0;',
     '    bool flr = abs(vNrm.z) > 0.5;',
     '    vec3 T = flr ? vec3(1.0,0.0,0.0) : vec3(vNrm.y,-vNrm.x,0.0);',
     '    vec3 B = flr ? vec3(0.0,-1.0,0.0) : vec3(0.0,0.0,1.0);',
     '    N = normalize(T*n.x + B*n.y + vNrm*n.z);',
+    '    rough = texture(uTexR, vUV).r;',
     '  }',
+    '  vec3 alb = lin(tex.rgb);',
     '  vec3 lit; vec3 spec = vec3(0.0);',
-    '  if (vCol.a > 0.5) { lit = vec3(1.0); }',
+    '  if (vCol.a > 0.5) { lit = vec3(vCol.a > 1.5 ? 1.0 : ' + f3(EMISSIVE) + '); }',
     '  else {',
     '    vec2 lp = sprite ? vNrm.xy : vPos.xy + vNrm.xy*0.02;',
     '    ivec2 cell = clamp(ivec2(floor(lp)), ivec2(0), uGrid-1);',
@@ -100,10 +121,13 @@
     '    }',
     '    cell = clamp(cell, ivec2(0), uGrid-1);',
     '    uvec4 m4 = texelFetch(uMask, cell, 0);',
-    '    lit = sprite ? vCol.rgb * (1.0 + 0.2*N.z) : vCol.rgb;',
+    '    lit = sprite ? lin(vCol.rgb) * (1.0 + 0.2*N.z) : lin(vCol.rgb);',
     // the instrument in your hands gets a soft neutral fill (a key light from the player) so it reads in dark rooms
-    '    if (uMode==3) lit += ' + VIEW_FILL.toFixed(3) + ' * (0.6 + 0.4*clamp(dot(N, normalize(uBF + uBU*0.5)), 0.0, 1.0));',
+    '    if (uMode==3) lit += ' + f3(VIEW_FILL) + ' * (0.6 + 0.4*clamp(dot(N, normalize(uBF + uBU*0.5)), 0.0, 1.0));',
     '    vec3 V = normalize(uCam - vPos);',
+    '    float NV = max(dot(N, V), 0.0);',
+    '    float a = max(rough*rough, 0.02), a2 = a*a;',
+    '    float rimW = shaped ? pow(1.0 - NV, 2.5) : 0.0;',
     '    if ((m4.x|m4.y|m4.z|m4.w) != 0u) for (int i=0;i<' + MAX_LIGHTS + ';i++){',
     '      if (i>=uNumLights) break;',
     '      uint wd = i < 8 ? m4.x : i < 16 ? m4.y : i < 24 ? m4.z : m4.w;',
@@ -112,8 +136,8 @@
     '      vec3 L = uLPos[i].xyz - vPos; float d = length(L); float r = uLPos[i].w;',
     '      if (d>=r) continue;',
     '      vec3 Ld = L/max(d,1e-4); float nl = dot(N, Ld);',
-    '      float lam = sprite ? max(' + SPR_BASE.toFixed(3) + ' + ' + SPR_SHAPE.toFixed(3) + '*(nl - dot(NA, Ld)), ' + SPR_MIN.toFixed(3) + ') : 0.25 + 0.75*max(nl, 0.0);',
-    '      float a = 1.0 - d/r;',
+    '      float lam = sprite ? max(' + f3(SPR_BASE) + ' + ' + f3(SPR_SHAPE) + '*(nl - dot(NA, Ld)), ' + f3(SPR_MIN) + ') : 0.25 + 0.75*max(nl, 0.0);',
+    '      float at = 1.0 - d/r;',
     '      vec3 add;',
     '      if (uLExt[i].x > 0.5) {',
     // disco: rotating grid of coloured spots projected from the light
@@ -123,34 +147,76 @@
     '        vec2 id = floor(g); vec2 f = fract(g)-0.5;',
     '        float on = step(0.35, hash1(id+3.1));',
     '        float spot = on*smoothstep(0.30, 0.18, length(f));',
-    '        add = uLCol[i].rgb * (discoCol(hash1(id)) * spot * 1.8 + 0.08) * a * fac;',
+    '        add = uLCol[i].rgb * (discoCol(hash1(id)) * spot * 1.8 + 0.08) * at * fac;',
     '      } else {',
-    '        add = uLCol[i].rgb * (a*a*(3.0-2.0*a)) * fac;',
+    '        add = uLCol[i].rgb * (at*at*(3.0-2.0*at)) * fac;',
     '      }',
     '      lit += add * lam;',
-    '      if (uSpec > 0.0 && nl > 0.0) spec += add * pow(max(dot(N, normalize(Ld+V)), 0.0), 20.0);',
+    '      if (rimW > 0.0) lit += add * ' + f3(RIM_K) + ' * rimW * clamp(0.35 - dot(Ld, V), 0.0, 1.0);',
+    '      if (nl > 0.0) {',
+    '        vec3 H = normalize(Ld + V); float NH = max(dot(N, H), 0.0), LH = max(dot(Ld, H), 0.0);',
+    '        float dd = NH*NH*(a2-1.0)+1.0; float D = a2/(PI*dd*dd);',
+    '        float F = 0.04 + 0.96*pow(1.0-LH, 5.0);',
+    '        spec += add * min(nl * D * F * 0.25/max(LH*LH, 0.05) * PI, 8.0);',
+    '      }',
     '    }',
-    '    lit = min(lit, vec3(uMode==3 ? ' + VIEW_MAX.toFixed(3) + ' : 2.4));',
+    '    lit = min(lit, vec3(uMode==3 ? ' + f3(VIEW_MAX) + ' : 3.0));',
     '  }',
-    '  vec3 c = tex.rgb * lit + spec * uSpec;',
+    '  vec3 c = alb * lit + spec;',
     '  if (uMode != 3) {',
     '    float dist = length(vPos - uCam);',
     '    float fog = 1.0 - exp(-uFogDen*dist);',
     '    if (vCol.a > 0.5) fog *= 0.5;',
-    '    c = mix(c, uFogCol, clamp(fog,0.0,1.0));',
+    '    c = mix(c, lin(uFogCol), clamp(fog,0.0,1.0));',
     '  }',
-    '  outColor = vec4(c, uMode==2 ? tex.a*uAlpha : uMode==3 ? uAlpha : 1.0);',
+    '  float oa = uMode==2 || uMode==3 ? tex.a*uAlpha : uA2C==1 ? tex.a : 1.0;',
+    '  outColor = vec4(c * uOutScale, oa);',
     '}'
   ].join('\n');
 
+  // Post: HDR scene * exposure + bloom -> AgX (analytic fit) -> black floor, vignette, screen flash. Display-encoded out.
   var PVS = '#version 300 es\nout vec2 vUV; void main(){ vec2 p=vec2((gl_VertexID<<1)&2, gl_VertexID&2); vUV=p; gl_Position=vec4(p*2.0-1.0,0.0,1.0); }';
   var PFS = [
     '#version 300 es',
-    'precision highp float; uniform sampler2D uImg; uniform vec4 uFlash; in vec2 vUV; out vec4 o;',
-    'void main(){ vec3 c = texture(uImg, vUV).rgb;',
-    '  vec2 q = vUV-0.5; c *= 1.0 - dot(q,q)*0.55;',
+    'precision highp float; uniform sampler2D uImg; uniform sampler2D uBloom; uniform vec4 uFlash; uniform float uExp; uniform float uInScale;',
+    'uniform float uBloomK; uniform vec3 uBlack; uniform float uVig;',
+    'in vec2 vUV; out vec4 o;',
+    'vec3 agxCurve(vec3 x){ vec3 x2=x*x; vec3 x4=x2*x2;',
+    '  return 15.5*x4*x2 - 40.14*x4*x + 31.96*x4 - 6.868*x2*x + 0.4298*x2 + 0.1191*x - 0.00232; }',
+    'vec3 agx(vec3 v){',
+    '  const mat3 M = mat3(0.842479062253094, 0.0423282422610123, 0.0423756549057051, 0.0784335999999992, 0.878468636469772, 0.0784336, 0.0792237451477643, 0.0791661274605434, 0.879142973793104);',
+    '  const mat3 Mi = mat3(1.19687900512017, -0.0528968517574562, -0.0529716355144438, -0.0980208811401368, 1.15190312990417, -0.0980434501171241, -0.0990297440797205, -0.0989611768448433, 1.15107367264116);',
+    '  const float lo = -12.47393, hi = 4.026069;',
+    '  v = M * max(v, vec3(1e-10)); v = clamp(log2(v), lo, hi); v = (v - lo) / (hi - lo);',
+    '  return clamp(Mi * agxCurve(v), 0.0, 1.0); }',
+    'void main(){',
+    '  vec3 h = texture(uImg, vUV).rgb * uInScale + texture(uBloom, vUV).rgb * uBloomK;',
+    '  vec3 c = agx(h * uExp);',
+    '  vec2 q = vUV-0.5; c *= 1.0 - dot(q,q)*uVig;',
+    '  c = uBlack + c*(1.0-uBlack);',
     '  c = mix(c, uFlash.rgb, uFlash.a);',
     '  o = vec4(c,1.0); }'
+  ].join('\n');
+  // Bloom: bright pass (scene -> quarter res, soft threshold on exposed luminance), then a separable blur.
+  var BFS = [
+    '#version 300 es',
+    'precision highp float; uniform sampler2D uImg; uniform vec2 uTexel; uniform float uExp; uniform float uInScale; uniform float uT;',
+    'in vec2 vUV; out vec4 o;',
+    'void main(){ vec3 c = vec3(0.0);',
+    '  c += texture(uImg, vUV + uTexel*vec2(-1.0,-1.0)).rgb; c += texture(uImg, vUV + uTexel*vec2(1.0,-1.0)).rgb;',
+    '  c += texture(uImg, vUV + uTexel*vec2(-1.0,1.0)).rgb; c += texture(uImg, vUV + uTexel*vec2(1.0,1.0)).rgb;',
+    '  c *= 0.25 * uInScale;',
+    '  float l = max(c.r, max(c.g, c.b)) * uExp; float k = clamp((l - uT) / max(l, 1e-4), 0.0, 1.0);',
+    '  o = vec4(min(c * k, vec3(16.0)), 1.0); }'
+  ].join('\n');
+  var LFS = [
+    '#version 300 es',
+    'precision highp float; uniform sampler2D uImg; uniform vec2 uDir; in vec2 vUV; out vec4 o;',
+    'void main(){',
+    '  vec3 c = texture(uImg, vUV).rgb * 0.2270270;',
+    '  c += (texture(uImg, vUV + uDir*1.3846154).rgb + texture(uImg, vUV - uDir*1.3846154).rgb) * 0.3162162;',
+    '  c += (texture(uImg, vUV + uDir*3.2307692).rgb + texture(uImg, vUV - uDir*3.2307692).rgb) * 0.0702703;',
+    '  o = vec4(c, 1.0); }'
   ].join('\n');
 
   function compile(vs, fs) {
@@ -167,6 +233,8 @@
   }
 
   // ------------------------------------------------------------------ textures
+  // All art is mipmapped and linearly filtered (anisotropic when available). Colour is premultiplied on upload (C6:
+  // sources are straight alpha) so soft edges filter without dark or bright fringes; the shader un-premultiplies.
   function loadImage(src) {
     return new Promise(function (res) {
       if (!src) return res(null);
@@ -177,9 +245,9 @@
     });
   }
   function checker(size) {
-    var d = new Uint8Array(size * size * 4);
+    var d = new Uint8Array(size * size * 4), sq = Math.max(1, size >> 3);
     for (var y = 0; y < size; y++) for (var x = 0; x < size; x++) {
-      var i = (y * size + x) * 4, on = ((x >> 3) + (y >> 3)) & 1;
+      var i = (y * size + x) * 4, on = (((x / sq) | 0) + ((y / sq) | 0)) & 1;
       d[i] = on ? 255 : 40; d[i + 1] = 0; d[i + 2] = on ? 255 : 40; d[i + 3] = 255;
     }
     return d;
@@ -190,94 +258,96 @@
     gl.texParameteri(target, gl.TEXTURE_WRAP_S, wrap);
     gl.texParameteri(target, gl.TEXTURE_WRAP_T, wrap);
   }
-  var FLAT_N = [128, 128, 255, 255];
-  function fillFlat(n) { var d = new Uint8Array(n * 4); for (var i = 0; i < d.length; i += 4) { d[i] = 128; d[i + 1] = 128; d[i + 2] = 255; d[i + 3] = 255; } return d; }
-  // Normal maps are data: no colour-space conversion, no premultiplication.
-  function rawUpload(on) {
+  function fill(n, v) { var d = new Uint8Array(n * v.length); for (var i = 0; i < d.length; i += v.length) for (var k = 0; k < v.length; k++) d[i + k] = v[k]; return d; }
+  var FLAT_N = [128, 128, 255, 255], ROUGH_V = [Math.round(DEF_ROUGH * 255)];
+  function levels(w, h) { return Math.floor(Math.log2(Math.max(w, h))) + 1; }
+  // One mipmapped TEXTURE_2D_ARRAY. o: { w, h, n, red (R8 instead of RGBA8), premult, raw (no colour conversion),
+  // wrap, maxLevel, base: Uint8Array for one layer (put under every layer a source does not cover), extra: [{layer, data}],
+  // src: [{img, layer, depth}] (depth > 1 = a vertical strip of square layers) }. Returns { tex, bytes }.
+  function makeArray(o) {
+    var tex = gl.createTexture(), bpp = o.red ? 1 : 4, fmt = o.red ? gl.RED : gl.RGBA;
+    var lv = o.w * o.h > 1 ? levels(o.w, o.h) : 1;
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex);
+    gl.texStorage3D(gl.TEXTURE_2D_ARRAY, lv, o.red ? gl.R8 : gl.RGBA8, o.w, o.h, o.n);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    var covered = {};
+    (o.src || []).forEach(function (s) { if (s.img && s.img.width >= o.w && s.img.height >= o.h * (s.depth || 1)) for (var k = 0; k < (s.depth || 1); k++) covered[s.layer + k] = true; });
+    if (o.base) for (var l = 0; l < o.n; l++) if (!covered[l]) gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, l, o.w, o.h, 1, fmt, gl.UNSIGNED_BYTE, o.base);
+    (o.extra || []).forEach(function (x) { gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, x.layer, o.w, o.h, 1, fmt, gl.UNSIGNED_BYTE, x.data); });
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, !!o.premult);
+    gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, o.raw ? gl.NONE : gl.BROWSER_DEFAULT_WEBGL);
+    (o.src || []).forEach(function (s) {
+      if (!s.img) return;
+      var d = s.depth || 1, sw = Math.min(s.img.width, o.w), sh = Math.min(Math.floor(s.img.height / d), o.h);
+      if (d > 1) gl.pixelStorei(gl.UNPACK_IMAGE_HEIGHT, Math.floor(s.img.height / d));
+      if (sw === s.img.width && (d > 1 || sh === s.img.height)) gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, s.layer, sw, sh, d, fmt, gl.UNSIGNED_BYTE, s.img);
+      else console.warn('engine: atlas image larger than its array (' + s.img.width + 'x' + s.img.height + '), skipped');
+      gl.pixelStorei(gl.UNPACK_IMAGE_HEIGHT, 0);
+    });
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-    gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, on ? gl.NONE : gl.BROWSER_DEFAULT_WEBGL);
+    gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.BROWSER_DEFAULT_WEBGL);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, o.wrap); gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, o.wrap);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    if (lv > 1) {
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      if (o.maxLevel != null) gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAX_LEVEL, Math.min(o.maxLevel, lv - 1));
+      if (caps.aniso) gl.texParameterf(gl.TEXTURE_2D_ARRAY, caps.aniso.TEXTURE_MAX_ANISOTROPY_EXT, caps.maxAniso);
+      gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
+    } else gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    var used = Math.min(lv, o.maxLevel != null ? o.maxLevel + 1 : lv);
+    return { tex: tex, bytes: o.w * o.h * o.n * bpp * (used > 1 ? 4 / 3 : 1), mips: lv > 1 };
   }
-  function stripData(img, size, n) {
-    var c = document.createElement('canvas'); c.width = size; c.height = size * n;
-    var g = c.getContext('2d'); g.drawImage(img, 0, 0);
-    return g.getImageData(0, 0, size, size * n).data;
-  }
-  // Textures (contract C6): colour strip -> layers 0..n-1 plus a checker fallback layer; normals strip (or flat).
-  function buildTextureArray(info, img, nimg) {
-    var size = info.size || 64, names = (img && info.names) || [];
-    var n = names.length + 1;
+  function flatArray(red) { return makeArray({ w: 1, h: 1, n: 1, red: red, wrap: gl.REPEAT, base: new Uint8Array(red ? ROUGH_V : FLAT_N) }); }
+
+  // Textures (C6): colour strip -> layers 0..n-1 plus a checker fallback layer; normals and roughness strips (or flat).
+  // textures.size 256 from build 2 (64 still accepted: the shader works in repeats per cell, not texels).
+  function buildTextureArray(info, img, nimg, rimg) {
+    var size = info.size || 64, names = (img && info.names) || [], n = names.length + 1;
     fallbackLayer = names.length;
-    var data = new Uint8Array(size * size * 4 * n);
-    if (img && names.length) data.set(stripData(img, size, names.length), 0);
-    data.set(checker(size), size * size * 4 * names.length);
     texIndex = {};
     names.forEach(function (nm, i) { texIndex[nm] = i; });
-    texArray = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D_ARRAY, texArray);
-    gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, size, size, n, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
-    setNearest(gl.TEXTURE_2D_ARRAY, gl.REPEAT);
-    texNArray = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D_ARRAY, texNArray);
-    if (nimg && names.length) {
-      var nd = fillFlat(size * size * n);
-      rawUpload(true);
-      // a DOM image uploaded with depth hn is split into hn slices of UNPACK_IMAGE_HEIGHT rows (no canvas round trip)
-      gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, size, size, n, 0, gl.RGBA, gl.UNSIGNED_BYTE, nd);
-      var hn = Math.min(names.length, Math.floor(nimg.height / size));
-      if (nimg.width === size && hn > 0) {
-        gl.pixelStorei(gl.UNPACK_IMAGE_HEIGHT, size);
-        if (nimg.height === size * hn) gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, 0, size, size, hn, gl.RGBA, gl.UNSIGNED_BYTE, nimg);
-        else gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, 0, size, size, hn, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(stripData(nimg, size, hn).buffer));
-        gl.pixelStorei(gl.UNPACK_IMAGE_HEIGHT, 0);
-      } else console.warn('engine: texture normals strip does not match the colour strip; using flat normals');
-      rawUpload(false);
-    } else {
-      gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, 1, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(FLAT_N));
+    var hn = img ? Math.min(names.length, Math.floor(img.height / size)) : 0;
+    var c = makeArray({ w: size, h: size, n: n, premult: true, wrap: gl.REPEAT, base: fill(size * size, [90, 90, 90, 255]),
+      extra: [{ layer: names.length, data: checker(size) }], src: hn ? [{ img: img, layer: 0, depth: hn }] : [] });
+    texArray = c.tex;
+    function strip(im, red) {
+      if (!im || !names.length) return flatArray(red);
+      if (im.width !== size) console.warn('engine: texture ' + (red ? 'roughness' : 'normals') + ' strip width ' + im.width + ' != ' + size);
+      var k = Math.min(names.length, Math.floor(im.height / size));
+      return makeArray({ w: size, h: size, n: n, red: red, raw: true, wrap: gl.REPEAT, base: red ? fill(size * size, ROUGH_V) : fill(size * size, FLAT_N),
+        src: im.width === size && k ? [{ img: im, layer: 0, depth: k }] : [] });
     }
-    setNearest(gl.TEXTURE_2D_ARRAY, gl.REPEAT);
+    var nn = strip(nimg, false), rr = strip(rimg, true);
+    texNArray = nn.tex; texRArray = rr.tex;
+    texMem.textures = c.bytes + nn.bytes + rr.bytes;
+    E.stats.mipmaps = c.mips;
   }
-  // Atlas pages (sprites, view) as one TEXTURE_2D_ARRAY of the largest page size; normals as a second array whose
-  // missing pages are flat. Returns { tex, ntex, w, h, pages }.
-  function buildPages(imgs, nimgs, fallbackChecker) {
+  // Atlas pages (sprites, view) as one TEXTURE_2D_ARRAY of the largest page size; normals and roughness as two more
+  // arrays whose missing pages are flat / DEF_ROUGH. Mip levels are capped (MAXLV) so far-away sprites do not bleed
+  // into their neighbours on the page. Returns { tex, ntex, rtex, w, h, pages, has, normals, bytes }.
+  var PAGE_MAXLV = 4;
+  function buildPages(imgs, nimgs, rimgs, fallbackChecker) {
     var w = 0, h = 0, n = imgs.length;
     imgs.forEach(function (im) { if (im) { w = Math.max(w, im.width); h = Math.max(h, im.height); } });
-    var out = { w: w || 8, h: h || 8, pages: n, has: imgs.map(function (im, i) { return !!(im && nimgs[i]); }) };
-    out.tex = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D_ARRAY, out.tex);
-    if (!w) {
-      gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, 8, 8, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, fallbackChecker ? checker(8) : new Uint8Array(256));
-    } else {
-      gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RGBA8, w, h, n);
-      rawUpload(false);
-      for (var i = 0; i < n; i++) if (imgs[i]) gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, imgs[i].width, imgs[i].height, 1, gl.RGBA, gl.UNSIGNED_BYTE, imgs[i]);
+    var out = { w: w || 8, h: h || 8, pages: n, has: imgs.map(function (im, i) { return !!(im && nimgs[i]); }), normals: 0, bytes: 0 };
+    var c;
+    if (!w) c = makeArray({ w: 8, h: 8, n: 1, wrap: gl.CLAMP_TO_EDGE, base: fallbackChecker ? checker(8) : new Uint8Array(256) });
+    else c = makeArray({ w: w, h: h, n: n, premult: true, wrap: gl.CLAMP_TO_EDGE, maxLevel: PAGE_MAXLV, base: new Uint8Array(w * h * 4),
+      src: imgs.map(function (im, i) { return { img: im, layer: i }; }) });
+    out.tex = c.tex; out.bytes += c.bytes;
+    function side(list, red) {
+      var any = w && list.some(function (im, i) { return im && i < n; });
+      if (!any) return flatArray(red);
+      return makeArray({ w: w, h: h, n: n, red: red, raw: true, wrap: gl.CLAMP_TO_EDGE, maxLevel: PAGE_MAXLV,
+        base: red ? fill(w * h, ROUGH_V) : fill(w * h, FLAT_N), src: list.slice(0, n).map(function (im, i) { return { img: im, layer: i }; }) });
     }
-    setNearest(gl.TEXTURE_2D_ARRAY, gl.CLAMP_TO_EDGE);
-    out.ntex = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D_ARRAY, out.ntex);
-    var any = w && nimgs.some(function (im, i) { return im && i < n; });
-    if (!any) {
-      gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, 1, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(FLAT_N));
-      out.normals = 0;
-    } else {
-      gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RGBA8, w, h, n);
-      var flat = null;
-      rawUpload(true);
-      out.normals = 0;
-      for (var j = 0; j < n; j++) {
-        var im = nimgs[j];
-        // a flat layer under every page first: pages smaller than the array and missing normal pages stay flat
-        if (!im || im.width < w || im.height < h) {
-          flat = flat || fillFlat(w * h);
-          gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, j, w, h, 1, gl.RGBA, gl.UNSIGNED_BYTE, flat);
-        }
-        if (im) { gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, j, Math.min(im.width, w), Math.min(im.height, h), 1, gl.RGBA, gl.UNSIGNED_BYTE, im); out.normals++; }
-      }
-      rawUpload(false);
-    }
-    setNearest(gl.TEXTURE_2D_ARRAY, gl.CLAMP_TO_EDGE);
+    var nn = side(nimgs, false), rr = side(rimgs || [], true);
+    out.ntex = nn.tex; out.rtex = rr.tex; out.bytes += nn.bytes + rr.bytes;
+    out.normals = nimgs.filter(function (im, i) { return im && i < n; }).length;
     return out;
   }
-  function dropPages(P) { if (P) { gl.deleteTexture(P.tex); gl.deleteTexture(P.ntex); } }
+  function dropPages(P) { if (P) { gl.deleteTexture(P.tex); gl.deleteTexture(P.ntex); gl.deleteTexture(P.rtex); } }
   E.texIndex = function (name) { return name != null && texIndex[name] != null ? texIndex[name] : fallbackLayer; };
 
   // ------------------------------------------------------------------ buffers
@@ -785,7 +855,7 @@
 
   // ------------------------------------------------------------------ view model (contract C9)
   // SD.view.weapon = { key, dx, dy, scale, alpha }: region `key` of the view atlas drawn with its top-left at
-  // (sx + dx, sy + dy) in 640x360 pixels, size w*scale x h*scale. The quad is placed on a plane VIEW_D in front of the
+  // (sx + dx, sy + dy) in 1280x720 reference pixels (C9), size w*scale x h*scale. The quad is placed on a plane VIEW_D in front of the
   // eye so the normal world shader lights it per pixel (camera-space normals, the player's cell light mask, muzzle
   // flashes at the instrument); drawn after the world with depth test off. A key missing from the view atlas draws a
   // magenta box; with no view atlas at all nothing is drawn.
@@ -802,13 +872,13 @@
       v0 = (reg.y + 0.01) / view.h; v1 = (reg.y + reg.h - 0.01) / view.h; pg = reg.page || 0;
     } else {
       if (!E._viewWarned) { E._viewWarned = true; console.warn('engine: no view-model frame ' + vw.key); }
-      pw = ph = 96; x0 = 640 - 96 - 48 + (vw.dx || 0); y0 = 360 - 96 + (vw.dy || 0); flag = 2;
+      pw = ph = 192; x0 = 1280 - 192 - 96 + (vw.dx || 0); y0 = 720 - 192 + (vw.dy || 0); flag = 2;
     }
     var B = camBasis(cam), tx = fovTan() * VIEW_D, ty = tx / aspect;
     var ox = cam.x + B.f[0] * VIEW_D, oy = cam.y + B.f[1] * VIEW_D, oz = cam.z + B.f[2] * VIEW_D;
     var p = lerpPos(w.player, E._alpha), col = baseLight(w, SD.collide.cellAt(p[0], p[1]));
     function vtx(px, py, u, v) {
-      var nx = (px / 320 - 1) * tx, ny = (1 - py / 180) * ty;
+      var nx = (px / (BASE_W / 2) - 1) * tx, ny = (1 - py / (BASE_H / 2)) * ty;
       Vw.v(ox + B.r[0] * nx + B.u[0] * ny, oy + B.r[1] * nx + B.u[1] * ny, oz + B.r[2] * nx + B.u[2] * ny,
         u, v, pg, p[0], p[1], reg && view.has[pg] ? 1 : 2, col[0], col[1], col[2], flag);
     }
@@ -821,22 +891,73 @@
   E.camera = function (a) { return SD.world ? camera(SD.world, a == null ? 1 : a) : null; };
 
   // ------------------------------------------------------------------ frame
+  // Targets: the scene renders into T.ms (4x MSAA RGBA16F + depth, when the GPU can) and is resolved into T.hdr; with
+  // no MSAA it renders into T.hdr directly. Without float render targets (EXT_color_buffer_float) the scene is stored
+  // in RGBA8 at 1/OUT_SCALE8 (so values up to ~4 survive). Bloom works at quarter resolution in T.b0 / T.b1.
+  var OUT_SCALE8 = 0.25;
+  function makeTarget(w, h, linear, depth) {
+    var t = { w: w, h: h, fb: gl.createFramebuffer(), tex: gl.createTexture() };
+    gl.bindTexture(gl.TEXTURE_2D, t.tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, caps.float ? gl.RGBA16F : gl.RGBA8, w, h, 0, gl.RGBA, caps.float ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, linear ? gl.LINEAR : gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, linear ? gl.LINEAR : gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t.tex, 0);
+    if (depth) {
+      t.depth = gl.createRenderbuffer();
+      gl.bindRenderbuffer(gl.RENDERBUFFER, t.depth);
+      gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, t.depth);
+    }
+    return t;
+  }
+  function makeMsTarget(w, h, samples) {
+    var t = { w: w, h: h, fb: gl.createFramebuffer(), color: gl.createRenderbuffer(), depth: gl.createRenderbuffer() };
+    gl.bindRenderbuffer(gl.RENDERBUFFER, t.color);
+    gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, caps.float ? gl.RGBA16F : gl.RGBA8, w, h);
+    gl.bindRenderbuffer(gl.RENDERBUFFER, t.depth);
+    gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.DEPTH_COMPONENT24, w, h);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, t.color);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, t.depth);
+    return t;
+  }
+  function dropTarget(t) {
+    if (!t) return;
+    gl.deleteFramebuffer(t.fb);
+    if (t.tex) gl.deleteTexture(t.tex);
+    if (t.color) gl.deleteRenderbuffer(t.color);
+    if (t.depth) gl.deleteRenderbuffer(t.depth);
+  }
   function ensureFbo() {
     var rs = Math.max(0.25, Math.min(3, SD.settings.resScale || 1));
     var w = Math.round(BASE_W * rs), h = Math.round(BASE_H * rs);
     if (w === fboW && h === fboH) return;
     fboW = w; fboH = h;
     canvas.width = w; canvas.height = h;
-    if (!fbo) { fbo = gl.createFramebuffer(); fboTex = gl.createTexture(); fboDepth = gl.createRenderbuffer(); }
-    gl.bindTexture(gl.TEXTURE_2D, fboTex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-    setNearest(gl.TEXTURE_2D, gl.CLAMP_TO_EDGE);
-    gl.bindRenderbuffer(gl.RENDERBUFFER, fboDepth);
-    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, fboTex, 0);
-    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, fboDepth);
+    ['ms', 'hdr', 'b0', 'b1'].forEach(function (k) { dropTarget(T[k]); T[k] = null; });
+    T.hdr = makeTarget(w, h, true, !caps.msaa);
+    if (caps.msaa) {
+      T.ms = makeMsTarget(w, h, caps.msaa);
+      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {   // fall back to no MSAA
+        dropTarget(T.ms); T.ms = null; caps.msaa = 0; dropTarget(T.hdr); T.hdr = makeTarget(w, h, true, true);
+      }
+    }
+    var bw = Math.max(1, Math.round(w / 4)), bh = Math.max(1, Math.round(h / 4));
+    T.b0 = makeTarget(bw, bh, true, false); T.b1 = makeTarget(bw, bh, true, false);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    memStats();
+  }
+  // GPU memory estimate (bytes) for atlases and render targets -> SD.engine.stats.mem (MB). Warns over MEM_WARN_MB.
+  function memStats() {
+    var px = 1 / (1024 * 1024), bpp = caps.float ? 8 : 4, w = fboW, h = fboH, s = caps.msaa || 1;
+    var targets = w * h * bpp + (caps.msaa ? w * h * (bpp + 4) * s : w * h * 4) + 2 * Math.round(w / 4) * Math.round(h / 4) * bpp;
+    var m = { textures: texMem.textures * px, sprites: texMem.sprites * px, view: texMem.view * px, targets: targets * px };
+    m.atlases = m.textures + m.sprites + m.view; m.total = m.atlases + m.targets;
+    for (var k in m) m[k] = Math.round(m[k] * 10) / 10;
+    E.stats.mem = m;
+    if (m.atlases > MEM_WARN_MB && !E._memWarned) { E._memWarned = true; console.warn('engine: atlases use ~' + m.atlases + ' MB of GPU memory (budget ' + MEM_WARN_MB + ' MB)'); }
   }
 
   var lp = new Float32Array(MAX_LIGHTS * 4), lc = new Float32Array(MAX_LIGHTS * 4), lx = new Float32Array(MAX_LIGHTS * 4);
@@ -899,9 +1020,10 @@
     viewArr = VW.a;
     var B = camBasis(cam);
 
-    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    var outScale = caps.float ? 1 : OUT_SCALE8, lf = function (v) { return Math.pow(v, 2.2) * outScale; };
+    gl.bindFramebuffer(gl.FRAMEBUFFER, T.ms ? T.ms.fb : T.hdr.fb);
     gl.viewport(0, 0, fboW, fboH);
-    gl.clearColor(fogC[0], fogC[1], fogC[2], 1);
+    gl.clearColor(lf(fogC[0]), lf(fogC[1]), lf(fogC[2]), 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.disable(gl.CULL_FACE); gl.disable(gl.BLEND); gl.depthMask(true);
     gl.useProgram(prog);
@@ -913,7 +1035,8 @@
     gl.uniform1f(U.uFogDen, fogD);
     gl.uniform2i(U.uGrid, maskW, maskH);
     gl.uniform1f(U.uAlpha, 1);
-    gl.uniform1f(U.uSpec, 0);
+    gl.uniform1f(U.uOutScale, outScale);
+    gl.uniform1i(U.uA2C, 0);
     // sprites: camera-space normals with world up (billboards turn with the camera's yaw only)
     gl.uniform3f(U.uBR, B.r[0], B.r[1], 0); gl.uniform3f(U.uBU, 0, 0, 1);
     var hl = Math.hypot(B.f[0], B.f[1]) || 1;
@@ -921,13 +1044,21 @@
     gl.uniform3fv(U.uNAvg, SPR_NAVG);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D_ARRAY, texArray);
     gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D_ARRAY, texNArray);
+    gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D_ARRAY, texRArray);
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D_ARRAY, spr.tex);
     gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D_ARRAY, spr.ntex);
+    gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D_ARRAY, spr.rtex);
     var calls = 0;
     gl.uniform1i(U.uMode, 0);
     if (staticCount) { gl.bindVertexArray(vao.stat); gl.drawArrays(gl.TRIANGLES, 0, staticCount); calls++; }
     if (D.n) { upload(dynBuf, D); gl.bindVertexArray(vao.dyn); gl.drawArrays(gl.TRIANGLES, 0, D.count()); calls++; }
-    if (S.n) { gl.uniform1i(U.uMode, 1); upload(sprBuf, S); gl.bindVertexArray(vao.spr); gl.drawArrays(gl.TRIANGLES, 0, S.count()); calls++; }
+    if (S.n) {
+      // sprites: soft edges through alpha-to-coverage with MSAA, else an alpha test at 0.5
+      gl.uniform1i(U.uMode, 1); gl.uniform1i(U.uA2C, caps.msaa ? 1 : 0);
+      if (caps.msaa) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+      upload(sprBuf, S); gl.bindVertexArray(vao.spr); gl.drawArrays(gl.TRIANGLES, 0, S.count()); calls++;
+      gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE); gl.uniform1i(U.uA2C, 0);
+    }
     if (G.n) {
       gl.uniform1i(U.uMode, 2); gl.uniform1f(U.uAlpha, 0.45);
       gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
@@ -938,12 +1069,12 @@
       // view model: true camera space (pitch included), no depth test, its own atlas on the sprite units
       var vw = SD.view.weapon;
       gl.uniform1i(U.uMode, 3); gl.uniform1f(U.uAlpha, vw.alpha == null ? 1 : Math.max(0, Math.min(1, vw.alpha)));
-      gl.uniform1f(U.uSpec, view && view.normals ? VIEW_SPEC : 0);
       gl.uniform3fv(U.uNAvg, VIEW_NAVG);
       gl.uniform3f(U.uBR, B.r[0], B.r[1], B.r[2]); gl.uniform3f(U.uBU, B.u[0], B.u[1], B.u[2]); gl.uniform3f(U.uBF, -B.f[0], -B.f[1], -B.f[2]);
       if (view) {
         gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D_ARRAY, view.tex);
         gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D_ARRAY, view.ntex);
+        gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D_ARRAY, view.rtex);
       }
       gl.disable(gl.DEPTH_TEST); gl.depthMask(false);
       gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
@@ -952,13 +1083,33 @@
     }
     gl.bindVertexArray(null);
 
-    // post: to the canvas
+    // resolve MSAA, bloom at quarter res, then tone map to the canvas
+    gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
+    if (T.ms) {
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, T.ms.fb); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, T.hdr.fb);
+      gl.blitFramebuffer(0, 0, fboW, fboH, 0, 0, fboW, fboH, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+    }
+    var expo = (level.exposure || 1) * E.exposure, inScale = 1 / outScale;
+    gl.bindVertexArray(postVao);
+    gl.useProgram(bright);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, T.b0.fb); gl.viewport(0, 0, T.b0.w, T.b0.h);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, T.hdr.tex);
+    gl.uniform1i(BU.uImg, 0); gl.uniform2f(BU.uTexel, 1 / fboW, 1 / fboH); gl.uniform1f(BU.uExp, expo); gl.uniform1f(BU.uInScale, inScale); gl.uniform1f(BU.uT, BLOOM_T);
+    gl.drawArrays(gl.TRIANGLES, 0, 3); calls++;
+    gl.useProgram(blur); gl.uniform1i(LU.uImg, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, T.b1.fb); gl.bindTexture(gl.TEXTURE_2D, T.b0.tex); gl.uniform2f(LU.uDir, 1 / T.b0.w, 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3); calls++;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, T.b0.fb); gl.bindTexture(gl.TEXTURE_2D, T.b1.tex); gl.uniform2f(LU.uDir, 0, 1 / T.b0.h);
+    gl.drawArrays(gl.TRIANGLES, 0, 3); calls++;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, canvas.width, canvas.height);
-    gl.disable(gl.DEPTH_TEST);
     gl.useProgram(post);
-    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, fboTex);
-    gl.uniform1i(PU.uImg, 0);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, T.hdr.tex);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, T.b0.tex);
+    gl.uniform1i(PU.uImg, 0); gl.uniform1i(PU.uBloom, 1);
+    gl.uniform1f(PU.uExp, expo); gl.uniform1f(PU.uInScale, inScale); gl.uniform1f(PU.uBloomK, E.bloom);
+    gl.uniform3fv(PU.uBlack, BLACK); gl.uniform1f(PU.uVig, VIGNETTE);
     var fa = 0, fc = [1, 1, 1];
     if (screenFlash) {
       var age = cam.t - screenFlash.t0;
@@ -967,9 +1118,9 @@
       if (fa <= 0 || age < -0.01) screenFlash = null;
     }
     gl.uniform4f(PU.uFlash, fc[0], fc[1], fc[2], Math.min(0.85, fa));
-    gl.bindVertexArray(postVao);
     gl.drawArrays(gl.TRIANGLES, 0, 3); calls++;
     gl.bindVertexArray(null);
+    gl.activeTexture(gl.TEXTURE0);
     E.stats.drawCalls = calls; E.stats.lights = lights.length; E.stats.sprites = nSpr; E.stats.view = hasView ? 1 : 0;
     E.stats.cpuMs = performance.now() - t0;
   };
@@ -1005,19 +1156,25 @@
   // (sprites.image, no normals, no view) still loads: one sprite page, flat normals, no view model.
   E.loadAtlases = async function (A) {
     A = A || {};
-    var T = A.textures || {}, Sp = A.sprites || {}, Vw = A.view || null;
-    var sPages = Sp.pages || (Sp.image ? [Sp.image] : []), sNorms = Sp.normals || [];
-    var vPages = (Vw && Vw.pages) || [], vNorms = (Vw && Vw.normals) || [];
+    var Tx = A.textures || {}, Sp = A.sprites || {}, Vw = A.view || null;
+    var sPages = Sp.pages || (Sp.image ? [Sp.image] : []), sNorms = Sp.normals || [], sRough = Sp.rough || [];
+    var vPages = (Vw && Vw.pages) || [], vNorms = (Vw && Vw.normals) || [], vRough = (Vw && Vw.rough) || [];
     function all(list) { return Promise.all(list.map(loadImage)); }
-    var r = await Promise.all([loadImage(T.image), loadImage(T.normals), all(sPages), all(sNorms), all(vPages), all(vNorms), loadImage(A.hud && A.hud.image)]);
+    var r = await Promise.all([loadImage(Tx.image), loadImage(Tx.normals), all(sPages), all(sNorms), all(vPages), all(vNorms), loadImage(A.hud && A.hud.image),
+      loadImage(Tx.rough), all(sRough), all(vRough)]);
     E.images = { textures: r[0], sprites: r[2][0] || null, spritePages: r[2], view: r[4], hud: r[6] };
     if (texArray) gl.deleteTexture(texArray);
     if (texNArray) gl.deleteTexture(texNArray);
+    if (texRArray) gl.deleteTexture(texRArray);
     dropPages(spr); dropPages(view);
-    buildTextureArray(T, r[0], r[1]);
-    spr = buildPages(r[2], r[3], true);
-    view = r[4].length && r[4].some(Boolean) ? buildPages(r[4], r[5], false) : null;
-    E.stats.atlas = { spritePages: spr.pages, spriteNormals: spr.normals, texNormals: !!r[1], viewPages: view ? view.pages : 0, viewNormals: view ? view.normals : 0 };
+    buildTextureArray(Tx, r[0], r[1], r[7]);
+    spr = buildPages(r[2], r[3], r[8], true);
+    view = r[4].length && r[4].some(Boolean) ? buildPages(r[4], r[5], r[9], false) : null;
+    texMem.sprites = spr.bytes; texMem.view = view ? view.bytes : 0;
+    E.stats.atlas = { spritePages: spr.pages, spriteNormals: spr.normals, texNormals: !!r[1], texRough: !!r[7], spriteRough: r[8].filter(Boolean).length,
+      viewPages: view ? view.pages : 0, viewNormals: view ? view.normals : 0, texSize: Tx.size || 64, spritePage: [spr.w, spr.h] };
+    E._memWarned = false;
+    if (fboW) memStats();
     E._viewWarned = false;
     if (A !== SD.ASSETS) SD.ASSETS = A;
     if (E.ready && SD.world) E.buildLevel(SD.world); // texture layer indices may have changed
@@ -1032,13 +1189,24 @@
       gl = canvas.getContext('webgl2', { antialias: false, alpha: false, depth: false, premultipliedAlpha: false, preserveDrawingBuffer: false, powerPreference: 'high-performance' });
       if (!gl) throw new Error('WebGL2 is not available');
       E.gl = gl;
+      caps.float = !!gl.getExtension('EXT_color_buffer_float');
+      caps.aniso = gl.getExtension('EXT_texture_filter_anisotropic');
+      if (caps.aniso) caps.maxAniso = Math.min(8, gl.getParameter(caps.aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT) || 1);
+      caps.msaa = E.noMsaa ? 0 : Math.min(4, gl.getParameter(gl.MAX_SAMPLES) || 0);
+      if (caps.msaa < 2) caps.msaa = 0;
+      E.caps = caps;
       prog = compile(VS, FS);
-      ['uVP', 'uTex', 'uTexN', 'uSpr', 'uSprN', 'uMask', 'uMode', 'uNumLights', 'uAlpha', 'uSpec', 'uBR', 'uBU', 'uBF', 'uNAvg', 'uLPos', 'uLCol', 'uLExt', 'uCam', 'uFogCol', 'uFogDen', 'uGrid', 'uFlags']
+      ['uVP', 'uTex', 'uTexN', 'uTexR', 'uSpr', 'uSprN', 'uSprR', 'uMask', 'uMode', 'uNumLights', 'uAlpha', 'uA2C', 'uOutScale', 'uBR', 'uBU', 'uBF', 'uNAvg', 'uLPos', 'uLCol', 'uLExt', 'uCam', 'uFogCol', 'uFogDen', 'uGrid', 'uFlags']
         .forEach(function (n) { U[n] = gl.getUniformLocation(prog, n); });
       gl.useProgram(prog);
       gl.uniform1i(U.uTex, 0); gl.uniform1i(U.uSpr, 1); gl.uniform1i(U.uMask, 2); gl.uniform1i(U.uFlags, 3); gl.uniform1i(U.uTexN, 4); gl.uniform1i(U.uSprN, 5);
+      gl.uniform1i(U.uTexR, 6); gl.uniform1i(U.uSprR, 7);
       post = compile(PVS, PFS);
-      PU.uImg = gl.getUniformLocation(post, 'uImg'); PU.uFlash = gl.getUniformLocation(post, 'uFlash');
+      ['uImg', 'uBloom', 'uFlash', 'uExp', 'uInScale', 'uBloomK', 'uBlack', 'uVig'].forEach(function (n) { PU[n] = gl.getUniformLocation(post, n); });
+      bright = compile(PVS, BFS);
+      ['uImg', 'uTexel', 'uExp', 'uInScale', 'uT'].forEach(function (n) { BU[n] = gl.getUniformLocation(bright, n); });
+      blur = compile(PVS, LFS);
+      ['uImg', 'uDir'].forEach(function (n) { LU[n] = gl.getUniformLocation(blur, n); });
       postVao = gl.createVertexArray();
       dynBuf = gl.createBuffer(); sprBuf = gl.createBuffer(); glassBuf = gl.createBuffer(); viewBuf = gl.createBuffer();
       vao.dyn = makeVao(dynBuf); vao.spr = makeVao(sprBuf); vao.glass = makeVao(glassBuf); vao.view = makeVao(viewBuf);

@@ -32,7 +32,7 @@ module.exports = async function () {
     let magenta = 0, sat = 0;
     for (let i = 0; i < lower.data.length; i += 4) {
       const r = lower.data[i], g = lower.data[i + 1], b = lower.data[i + 2];
-      if (r > 150 && b > 150 && g < 70) magenta++;
+      if (r > 130 && b > 130 && g < Math.min(r, b) * 0.6) magenta++;
       if (Math.max(r, g, b) - Math.min(r, g, b) > 90) sat++;
     }
     check(lower.w === 640 && lower.h === 360, 'frame size ' + lower.w + 'x' + lower.h);

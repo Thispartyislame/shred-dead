@@ -16,25 +16,18 @@ import numpy as np
 from . import imgio
 
 DEFAULT_SPEC = {
-    'frame': [96, 112],   # sprite frame size in pixels (feet = bottom centre)
-    'ppu': 80,            # pixels per game unit (1 unit = 1 grid cell); characters and props 80, pickups/fx 64
+    'frame': [192, 256],  # sprite frame size in pixels (feet = bottom centre)
+    'ppu': 160,           # pixels per game unit (1 unit = 1 grid cell): characters 160, props 128
     'angles': 8,          # 8: render angles 0-4 (5-7 are mirrored by the game); 1: angle 0 only
     'pitch': 0,           # camera looks down this many degrees (0 = eye level, horizontal)
-    'palette': 32,        # colours per sprite (shared by all its frames)
-    'super': 4,           # render at this many times the pixel size, then reduce
+    'super': 2,           # render at this many times the sprite size, then area-downscale (anti-aliasing)
+    'samples': 16,        # Cycles samples (only ambient occlusion needs them; everything else is clean at 1)
     'rig': 'rig',         # armature whose actions are the animations (props without one: the timeline is used)
     'actions': {'idle': [1]},  # anim name -> timeline frames to render (one sprite frame each)
-    'outline': True,
-    'lines': 0.06,        # draw a dark line where something sits this far (units) in front of its neighbour; 0 = off
-    'light': [-0.45, 0.55, 0.7],  # baked key light direction in camera space (x right, y up, z toward the viewer)
-    'shade': [0.92, 0.32],  # baked shading: ambient, key strength (the game adds its own lights on top via normals)
-    'ao': 0.35,           # how much ambient occlusion darkens creases (0..1)
-    'rim': 0.45,          # baked rim light: silhouette edges on the key-light side light up (readability)
-    'saturation': 1.3,    # colour boost (1 = as modelled)
-    'contrast': 1.15,     # value spread around mid grey (1 = as modelled)
-    'normal_step': 8,     # normal map x/y snapped to 1/8 steps: crisper pixel-art shading and 2x smaller PNGs
+    'ao': 0.85,           # how much ambient occlusion darkens creases (colour = albedo x AO; no other lighting baked)
+    'ao_distance': 0.25,  # AO reach in units
+    'facing': 0,          # extra turn (degrees) if a model does not face -Y (Blender's front view)
 }
-
 
 def get_spec(scene=None):
     scene = scene or bpy.context.scene
@@ -52,20 +45,21 @@ def set_spec(spec, scene=None):
     scene['sd_sprite'] = json.dumps(full, sort_keys=True)
 
 
-def setup_render(scene, spec, samples=4):
+def setup_render(scene, spec, samples=None):
     """Cycles CPU with only the passes post.py reads; cheap: no bounces, box filter, transparent film."""
     r = scene.render
     r.engine = 'CYCLES'
     c = scene.cycles
     c.device = 'CPU'
-    c.samples = samples
+    c.samples = samples or spec.get('samples', 16)
     c.use_adaptive_sampling = False
     c.use_denoising = False
     c.max_bounces = 0
     c.diffuse_bounces = c.glossy_bounces = c.transmission_bounces = c.volume_bounces = 0
     c.transparent_max_bounces = 4
     c.caustics_reflective = c.caustics_refractive = False
-    c.pixel_filter_type = 'BOX'
+    c.pixel_filter_type = 'BLACKMAN_HARRIS'
+    c.filter_width = 1.5
     c.seed = 0
     r.film_transparent = True
     r.resolution_percentage = 100
@@ -83,6 +77,11 @@ def setup_render(scene, spec, samples=4):
     vl.use_pass_diffuse_color = True
     vl.use_pass_ambient_occlusion = True
     vl.use_pass_emit = True
+    for name, typ in (('albedo', 'COLOR'), ('rough', 'VALUE')):
+        if name not in vl.aovs:
+            a = vl.aovs.add()
+            a.name = name
+            a.type = typ
     im = r.image_settings
     try:
         im.media_type = 'MULTI_LAYER_IMAGE'  # Blender 5
@@ -98,6 +97,30 @@ def setup_render(scene, spec, samples=4):
         scene.view_settings.view_transform = 'Standard'
     except TypeError:
         pass
+
+
+def inject_aovs():
+    """Route every material's base colour and roughness into the `albedo` / `rough` passes (render time only; the
+    .blend is not saved). Works for any model built with Principled BSDF (MPFB2, Mixamo imports, our own)."""
+    for m in bpy.data.materials:
+        if not m.use_nodes or not m.node_tree:
+            continue
+        nt = m.node_tree
+        if any(n.type == 'OUTPUT_AOV' for n in nt.nodes):
+            continue
+        bsdf = next((n for n in nt.nodes if n.type == 'BSDF_PRINCIPLED'), None)
+        if bsdf is None:
+            continue
+        for aov, inp in (('albedo', 'Base Color'), ('rough', 'Roughness')):
+            out = nt.nodes.new('ShaderNodeOutputAOV')
+            out.aov_name = aov
+            src = bsdf.inputs[inp]
+            dst = out.inputs['Color' if aov == 'albedo' else 'Value']
+            if src.is_linked:
+                nt.links.new(src.links[0].from_socket, dst)
+            else:
+                v = src.default_value
+                dst.default_value = tuple(v) if aov == 'albedo' else v
 
 
 def camera(scene, spec):
@@ -123,7 +146,7 @@ def camera(scene, spec):
 def place_camera(cam, spec, angle_index, bottom_h=0.0):
     """Orbit to the sprite angle. Screen height bottom_h (0 = the model's origin, its feet) lands on the bottom
     edge of the frame, horizontally centred on the origin. Returns the camera rotation matrix (columns x, y, z)."""
-    th = math.radians(45 * angle_index)
+    th = math.radians(45 * angle_index + spec.get('facing', 0))
     pitch = math.radians(spec.get('pitch', 0))
     fwd = mathutils.Vector((-math.sin(th) * math.cos(pitch), math.cos(th) * math.cos(pitch), -math.sin(pitch)))
     right = mathutils.Vector((math.cos(th), math.sin(th), 0))
@@ -178,11 +201,89 @@ def render_passes(scene, cam_rot, tmpdir=None):
 
     out = {}
     out['alpha'] = get('Combined', 'A')
-    out['albedo'] = np.stack([get('DiffCol', c) for c in 'RGB'], -1)
     out['emit'] = np.stack([get('Emit', c) for c in 'RGB'], -1)
     out['ao'] = get('AO', 'R')
-    out['depth'] = get('Depth', 'Z')
+    try:
+        out['albedo'] = np.stack([get('albedo', c) for c in 'RGB'], -1)
+    except KeyError:  # no AOV: fall back to Cycles' diffuse colour pass
+        out['albedo'] = np.stack([get('DiffCol', c) for c in 'RGB'], -1)
+    try:
+        out['rough'] = get('rough', 'X')
+    except KeyError:
+        try:
+            out['rough'] = get('rough', 'V')
+        except KeyError:
+            out['rough'] = np.full(out['alpha'].shape, 0.8, np.float32)
     nw = np.stack([get('Normal', c) for c in 'XYZ'], -1)
     m = np.array(cam_rot, dtype=np.float32)  # columns = camera axes in world space
     out['normal'] = nw @ m  # world -> camera: dot with each camera axis
     return out
+
+
+# ---- models without an sd_sprite property (Steve's own: MPFB2 + Mixamo, or anything rigged) ----
+ANIMS = {  # sprite anim -> (frames to sample, loops)  -- art bible frame budget
+    'idle': (6, True), 'walk': (8, True), 'attack': (6, False), 'pain': (3, False), 'death': (10, False),
+    'play': (8, True), 'hide': (4, True),
+}
+
+
+def anim_name(action_name):
+    """'Armature|Walk', 'mixamo.com|walking', 'Idle.001' -> 'walk', 'idle'... or None."""
+    n = action_name.lower().split('|')[-1].split('.')[0].strip()
+    for a in ANIMS:
+        if n == a or n.startswith(a) or (a == 'walk' and 'walk' in n) or (a == 'death' and ('dying' in n or 'die' in n)):
+            return a
+    return None
+
+
+def sample_frames(start, end, n, loop):
+    """n timeline frames spread over [start, end] (a loop leaves out `end`, which repeats `start`)."""
+    start, end = int(round(start)), int(round(end))
+    if n <= 1 or end <= start:
+        return [start]
+    span = (end - start) / (n if loop else n - 1)
+    return [int(round(start + i * span)) for i in range(n)]
+
+
+def infer_spec(scene):
+    """Spec for a .blend without `sd_sprite`: the first armature, its actions named after the anims, frame size from
+    the model's extent over every rendered frame."""
+    spec = dict(DEFAULT_SPEC)
+    rig = next((o for o in scene.objects if o.type == 'ARMATURE'), None)
+    acts, names = {}, {}
+    if rig is not None:
+        for act in bpy.data.actions:
+            an = anim_name(act.name)
+            if not an or an in acts:
+                continue
+            n, loop = ANIMS[an]
+            s0, s1 = act.frame_range
+            acts[an] = sample_frames(s0, s1, n, loop)
+            names[an] = act.name
+    spec['rig'] = rig.name if rig else ''
+    spec['angles'] = 8 if rig is not None else 1
+    spec['ppu'] = 160 if rig is not None else 128
+    spec['actions'] = acts or {'idle': [scene.frame_current]}
+    spec['action_names'] = names
+    # extent: furthest point from the vertical axis and the highest point over all frames
+    from . import rig as R
+    rad, top = 0.2, 0.5
+    dg = bpy.context.evaluated_depsgraph_get()
+    for an, frs in spec['actions'].items():
+        if rig is not None and an in names:
+            R.use_action(rig, names[an])
+        for f in frs:
+            scene.frame_set(f)
+            for ob in scene.objects:
+                if ob.type != 'MESH' or ob.hide_render:
+                    continue
+                ev = ob.evaluated_get(dg)
+                for c in ev.bound_box:
+                    p = ev.matrix_world @ mathutils.Vector(c)
+                    rad = max(rad, math.hypot(p.x, p.y))
+                    top = max(top, p.z)
+    ppu = spec['ppu']
+    w = int(math.ceil(rad * 1.05 * ppu / 4)) * 8
+    h = int(math.ceil(top * 1.04 * ppu / 4)) * 4
+    spec['frame'] = [min(w, 1024), min(h, 1024)]
+    return spec

@@ -223,7 +223,11 @@ bathroom stall, above the stage on the lighting rig).
    mojo/hype, Encore upgrades), saved progress. Needs its own design pass with Steve before building:
    new contracts for campaign/progression, save data, skill definitions and their hooks into combat tables.
 4. Options (mouse sensitivity, FOV, resolution scale, volume) are done; still to do: difficulty levels.
-5. Known follow-ups: multi-page sprite atlases (budget is 64% used; drawing angles 5-7 for every character won't fit
+5. Hosting (after development): free static hosting from this public repo with GitHub Pages, plus a QR code that
+   opens the URL. Before that: decide phone support (touch controls: twin-stick move/look, fire/bash/jump buttons,
+   pointer lock not needed; check frame rate on phone GPUs at resScale 0.5) or make the QR page say "play on a
+   computer"; keep the first download small (per-level asset packs, compressed WebP, a loading screen with progress).
+6. Known follow-ups: multi-page sprite atlases (budget is 64% used; drawing angles 5-7 for every character won't fit
    one 2048 page), human playtest of balance (bots say the waves may now be on the easy side; knobs: boss flame
    cooldown/hp, `SD.WAVE_CFG.maxAlive`), the pocket between drummer and drum kit can trap pathing.
 

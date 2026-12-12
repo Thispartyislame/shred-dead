@@ -83,11 +83,16 @@ SD.audio = SD.audio || {};
     return true;
   };
 
+  // The band's song = the level's song meta (bpm, key, chords; C3) compiled with the metal template (songs.js).
   function setSongFromLevel() {
     var lv = (SD.world && SD.world.level) || (SD.LEVELS && SD.LEVELS.gig);
-    A.song = T.songOf(lv);
+    A.song = A.songs.forLevel(lv);
     if (A.band) A.band.setSong(A.song);
   }
+  // Big moments -> a breakdown on the next bar line (1-2 bars).
+  A.breakdown = function (bars) { return A.band ? A.band.requestBreakdown(bars) : false; };
+  // Swap the whole song (e.g. a Djent Mode power-up) and crossfade; A.swapSong(null, s) fades back.
+  A.swapSong = function (songDef, fade) { if (A.band) A.band.swap(songDef, fade); };
 
   // ---- Shots: every shot is a note of the song, played immediately ------------------------------------
   // Plays on any rig at time t. Returns {notes, out, end}.
@@ -95,10 +100,11 @@ SD.audio = SD.audio || {};
   // combat sends (intensity only shades the level a little and changes brightness/drive).
   var LOUD = { electric: 1.0, banjo: 5.5, bass: 0.6 };
   A.LOUD = LOUD;
-  function playShot(rig, t, song, picker, e, songT) {
+  function playShot(rig, t, song, picker, e, songT, band) {
     var inst = e.instrument || 'electric', inten = e.intensity == null ? 0.5 : Math.max(0, Math.min(1, e.intensity));
+    var bd = band ? band.breakdownAt(songT) : null;
     var pk = e.notes ? { notes: e.notes, root: e.notes[0], chord: '' } // forced notes (tests)
-      : picker.pick(song, inst, inten, songT);
+      : picker.pick(song, inst, inten, songT, bd);
     var vel = (LOUD[inst] || LOUD.electric) * (0.8 + 0.2 * inten);
     var out, f = T.mtof(pk.root);
     S.duck(rig, t, 4.5);
@@ -125,7 +131,7 @@ SD.audio = SD.audio || {};
       remember(songT, e.instrument, pk.notes, pk.chord); return;
     }
     var t = A.ctx.currentTime;
-    var r = playShot(A.rig, t, A.song, A.picker, e, songT);
+    var r = playShot(A.rig, t, A.band ? A.band.activeSong() : A.song, A.picker, e, songT, A.band);
     remember(songT, e.instrument, r.notes, r.chord);
     shotVoices.push(r);
     // Voice limit: at most 6 shot voices ring at once; the oldest fades out fast.
@@ -181,18 +187,18 @@ SD.audio = SD.audio || {};
     on('enemy_alert', function (e) { if (e) enemyCue(e.type, 'alert', e, 0.5); });
     on('enemy_windup', function (e) { if (e) enemyCue(e.type, 'windup', e, 0.2); });
     on('enemy_attack', function (e) { if (e) enemyCue(e.type, 'attack', e, 0.1); });
-    on('wave_start', function () { A.intensity('fight'); });
+    on('wave_start', function (e) { A.intensity('fight'); if (e && e.index >= 2) A.breakdown(e.index >= 4 ? 2 : 1); });
     on('wave_clear', function () { A.cue('crowd_cheer', null, null, 1); });
     on('phase', function (e) { var m = { intro: 'calm', waves: 'fight', find_pass: 'tense', boss: 'boss', escape: 'fight', done: 'off' }; if (e && m[e.name]) A.intensity(m[e.name]); });
-    on('boss_phase', function () { A.intensity('boss'); });
-    on('powerup', function (e) { if (!e) return; if (e.type === 'encore') encoreOn = !!e.on; if (e.on) A.cue('crowd_cheer', null, null, 1); });
-    on('hype_full', function () { A.cue('hype_full'); });
+    on('boss_phase', function (e) { A.intensity('boss'); if (A.band) A.band.setBossPhase(e && e.n); A.breakdown(2); });
+    on('powerup', function (e) { if (!e) return; if (e.type === 'encore') { encoreOn = !!e.on; if (e.on) A.breakdown(2); } if (e.on) A.cue('crowd_cheer', null, null, 1); });
+    on('hype_full', function () { A.cue('hype_full'); A.breakdown(2); });
     on('door', function (e) { if (!e) return; var p = { x: e.cx + 0.5, y: e.cy + 0.5, z: 1 }; A.cue(e.locked ? 'door_locked' : (e.open ? 'door_open' : 'door_close'), p, null, 0.3); });
     on('secret', function () { A.cue('secret'); });
     on('sfx', function (e) { if (e && e.name) A.cue(e.name, e.x != null ? e : null); });
     on('level_start', function () {
       setSongFromLevel(); A.picker = new T.Picker(); offset = null;
-      if (A.band) { A.band.intensity = 'calm'; A.band.pending = null; A.band.nextStep = null; A.band.setCrowd(0.5); }
+      if (A.band) { A.band.intensity = 'calm'; A.band.pending = null; A.band.nextStep = null; A.band.bossPhase = 0; A.band.bdReq = 0; A.band.bd = null; A.band.windows = []; A.band.setCrowd(0.5); }
       A.cue('level_start');
     });
     on('level_end', function () { if (A.band) A.band.setIntensity('off'); A.cue('level_end'); });
@@ -247,24 +253,37 @@ SD.audio = SD.audio || {};
   };
 
   // ---- Offline render (tests) ----------------------------------------------------------------------------
-  // opts: { seconds, song, intensity, band (bool), shots: [{t, instrument, intensity}], cues: [{t, name}], sampleRate }
-  // Resolves { peak, nan, rms, notes:[{t, instrument, notes}] } and keeps the AudioBuffer in A.lastRender.
+  // opts: { seconds, song, intensity, band (bool), shots: [{t, instrument, intensity}], cues: [{t, name}], sampleRate,
+  //   events: [{t, intensity?, breakdown? (bars), bossPhase?, swap? (song meta | null), fade?}] (applied in time order) }
+  // Resolves { peak, nan, rms, notes:[{t, instrument, notes}], windows (breakdowns, song time), played (band notes) }
+  // and keeps the AudioBuffer in A.lastRender.
   A.renderOffline = function (opts) {
     opts = opts || {};
     var sr = opts.sampleRate || 44100, secs = opts.seconds || 4;
     var OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
     var ctx = new OAC(2, Math.floor(sr * secs), sr);
-    var rig = S.makeRig(ctx), song = opts.song || T.songOf(SD.LEVELS && SD.LEVELS.gig), picker = new T.Picker();
+    var rig = S.makeRig(ctx), song = A.songs.build(opts.song || (SD.LEVELS && SD.LEVELS.gig && SD.LEVELS.gig.song) || {}), picker = new T.Picker();
     var v = opts.volume || {};
     rig.master.gain.value = 0.8 * Math.pow(v.master == null ? 1 : v.master, 2);
+    var band = null;
     if (opts.band !== false) {
-      var band = new A.Band(rig, song); band.intensity = opts.intensity || 'fight';
+      band = new A.Band(rig, song); band.intensity = opts.intensity || 'fight'; band.logOn = true;
       if (opts.crowd) { band.startCrowd(); band.setCrowd(0.5); }
-      for (var t = 0; t < secs; t += 0.1) band.update(t, 0, 0.1);
+      var evs = (opts.events || []).slice().sort(function (a, b) { return a.t - b.t; }), ei = 0;
+      for (var t = 0; t < secs; t += 0.05) {
+        while (ei < evs.length && evs[ei].t <= t) {
+          var ev = evs[ei++];
+          if (ev.intensity) band.setIntensity(ev.intensity);
+          if (ev.bossPhase != null) band.setBossPhase(ev.bossPhase);
+          if (ev.breakdown) band.requestBreakdown(ev.breakdown);
+          if (ev.swap !== undefined) band.swap(ev.swap, ev.fade);
+        }
+        band.update(t, 0, 0.1);
+      }
     }
     var notes = [];
     (opts.shots || []).forEach(function (s) {
-      var r = playShot(rig, s.t, song, picker, s, s.t);
+      var r = playShot(rig, s.t, band ? band.activeSong() : song, picker, s, s.t, band);
       notes.push({ t: s.t, instrument: s.instrument || 'electric', notes: r.notes, chord: r.chord });
     });
     (opts.cues || []).forEach(function (c) { A.sfx.play(rig, c.name, c.t, rig.sfx, { song: song, songTime: c.t }); });
@@ -275,7 +294,8 @@ SD.audio = SD.audio || {};
         for (var i = 0; i < d.length; i++) { var x = d[i]; if (x !== x) { nan++; continue; } var a = Math.abs(x); if (a > peak) peak = a; sum += x * x; n++; }
       }
       A.lastRender = buf;
-      return { peak: peak, nan: nan, rms: Math.sqrt(sum / Math.max(1, n)), notes: notes, length: buf.length, sampleRate: sr };
+      return { peak: peak, nan: nan, rms: Math.sqrt(sum / Math.max(1, n)), notes: notes, length: buf.length, sampleRate: sr,
+        windows: band ? band.windows.slice() : [], played: band ? band.played.slice() : [] };
     });
   };
 
