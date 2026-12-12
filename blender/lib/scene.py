@@ -21,7 +21,7 @@ DEFAULT_SPEC = {
     'angles': 8,          # 8: render angles 0-4 (5-7 are mirrored by the game); 1: angle 0 only
     'pitch': 0,           # camera looks down this many degrees (0 = eye level, horizontal)
     'super': 2,           # render at this many times the sprite size, then area-downscale (anti-aliasing)
-    'samples': 16,        # Cycles samples (only ambient occlusion needs them; everything else is clean at 1)
+    'samples': 8,         # Cycles samples (only ambient occlusion needs them; everything else is clean at 1)
     'rig': 'rig',         # armature whose actions are the animations (props without one: the timeline is used)
     'actions': {'idle': [1]},  # anim name -> timeline frames to render (one sprite frame each)
     'ao': 0.85,           # how much ambient occlusion darkens creases (colour = albedo x AO; no other lighting baked)

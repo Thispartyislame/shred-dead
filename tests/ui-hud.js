@@ -31,18 +31,19 @@ module.exports = async function () {
         const rects = SD.ui.hud.rects.slice();
         const view = document.getElementById('view').getBoundingClientRect(), hud = document.getElementById('hud').getBoundingClientRect();
         // the bottom bar must actually be drawn
-        const g = document.getElementById('hud').getContext('2d'), px = g.getImageData(0, 340, 640, 10).data;
+        const hc = document.getElementById('hud'), g = hc.getContext('2d'), px = g.getImageData(0, Math.round(hc.height * 0.93), hc.width, 4).data;
         let lit = 0; for (let i = 3; i < px.length; i += 4) if (px[i] > 0) lit++;
-        return { rects, view: [view.width, view.height], hud: [hud.width, hud.height], lit };
+        return { rects, view: [view.width, view.height], hud: [hud.width, hud.height], lit, frac: lit / (hc.width * 4), font: SD.ui.font.loaded };
       });
-      check(r.lit > 5000, 'status bar not drawn');
+      check(r.frac > 0.9, 'status bar not drawn: ' + r.frac);
+      check(r.font, 'embedded HUD font did not load');
       check(r.view[0] === r.hud[0] && r.view[1] === r.hud[1], 'hud and view canvases differ in size ' + JSON.stringify(r));
       const names = r.rects.map(x => x.name);
       ['banner', 'toast0', 'pickup0'].forEach(n => check(names.indexOf(n) >= 0, 'missing HUD element ' + n + ' in ' + names));
       for (let i = 0; i < r.rects.length; i++) for (let j = i + 1; j < r.rects.length; j++) {
         const a = r.rects[i], b = r.rects[j];
         check(!overlaps(a, b), 'HUD overlap: ' + JSON.stringify(a) + ' vs ' + JSON.stringify(b));
-        check(a.x >= 0 && a.y >= 0 && a.x + a.w <= 640 && a.y + a.h <= 360, 'HUD element off screen: ' + JSON.stringify(a));
+        check(a.x >= 0 && a.y >= 0 && a.x + a.w <= 1280 && a.y + a.h <= 720, 'HUD element off screen: ' + JSON.stringify(a));
       }
       const d = await page.evaluate(() => SD.debug.shot({ hud: true }));
       fs.writeFileSync(path.join(OUT, `ui-hud-${w}x${h}.png`), Buffer.from(d.split(',')[1], 'base64'));
@@ -180,10 +181,10 @@ module.exports = async function () {
           check(/^twang_gun\/raise_[0-2]$/.test(s.raising.key), 'raise frames expected for the banjo: ' + JSON.stringify(s.raising));
         }
         check(/^old_faithful\/bash_\d$/.test(s.bashKey), 'bash key wrong: ' + s.bashKey);
-        check(s.idle.key === 'old_faithful/idle_0', 'back to idle: ' + JSON.stringify(s.idle));
-        check(s.land.dy >= 6 && Math.abs(s.afterLand.dy) < 2, 'landing dip wrong: ' + JSON.stringify([s.land, s.afterLand]));
-        check(s.turn.dx <= -4 && Math.abs(s.settled.dx) < 2, 'turn sway wrong: ' + JSON.stringify([s.turn, s.settled]));
-        check(s.afterSwitch === 'twang_gun/idle_0', 'after switch: ' + s.afterSwitch);
+        check(/^old_faithful\/idle_\d$/.test(s.idle.key), 'back to idle: ' + JSON.stringify(s.idle));
+        check(s.land.dy >= 12 && Math.abs(s.afterLand.dy) < 2, 'landing dip wrong: ' + JSON.stringify([s.land, s.afterLand]));
+        check(s.turn.dx <= -8 && Math.abs(s.settled.dx) < 2, 'turn sway wrong: ' + JSON.stringify([s.turn, s.settled]));
+        check(/^twang_gun\/idle_\d$/.test(s.afterSwitch), 'after switch: ' + s.afterSwitch);
       }
       check(t.errors.length === 0, 'page errors: ' + t.errors.join(' | '));
     } finally { await t.close(); }

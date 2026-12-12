@@ -8,35 +8,36 @@ from mathutils import Vector
 from lib import kit as K, scene as S
 
 V = Vector
-PX = 1 / 80  # one sprite pixel in units
+PX = 1 / 128  # one sprite pixel in units (props: 128 px per unit)
 
 
-def spec(frame, actions=None, pitch=12, palette=24, **kw):
-    d = {'angles': 1, 'pitch': pitch, 'rig': '', 'palette': palette, 'frame': frame, 'actions': actions or {'idle': [1]},
-         'lines': 0.04}
+def spec(frame=None, actions=None, pitch=12, palette=None, **kw):
+    """Render settings; the frame size is measured from the model (frame argument kept for reference only)."""
+    d = {'angles': 1, 'pitch': pitch, 'rig': '', 'ppu': 128, 'actions': actions or {'idle': [1]}}
     d.update(kw)
     S.set_spec(d)
 
 
 def chrome():
-    return K.mat('chrome', '#c8d0dc', rough=0.25)
+    return K.mat('chrome', '#c8ccd4', rough=0.18, metal=1.0, rough_var=0.08)
 
 
 def black(name='black_tolex', c='#22222a', **kw):
-    return K.mat(name, c, rough=0.7, **kw)
+    kw.setdefault('rough', 0.7)
+    kw.setdefault('grime', 0.15)
+    return K.mat(name, c, **kw)
 
 
 def centred_text(name, text, z0, px, y, mat, depth=0.01):
-    w = K.text_width(text, px)
-    x0 = round(-w / 2 / PX) * PX
-    return K.pixel_text(name, text, x0, z0, px, y, mat, depth)
+    """Lettering `px` sprite pixels per font pixel tall (a 3x5 glyph = 5 px): real font text of the same height."""
+    return K.text3d(name, text, size=px * 6.5, at=(0, y, z0), material=mat, depth=depth * 0.3)
 
 
 # ---------------------------------------------------------------------------------------------- stage
 def amp_stack():
     tolex = black(pattern='noise', color2='#1a1a20', scale=60)
-    grille = K.mat('grille', '#5a4632', rough=0.9, pattern='checker', color2='#3e3022', scale=90)
-    gold = K.mat('amp_gold', '#e0b830', rough=0.3)
+    grille = K.mat('grille', '#4a3a2a', rough=0.9, pattern='checker', color2='#2e2418', scale=150, grime=0.2)
+    gold = K.mat('amp_gold', '#b89430', rough=0.3, metal=1.0, grime=0.2)
     W, D = 0.54, 0.34
     for i, z in enumerate((0.0, 0.44)):  # two 4x12 cabinets
         K.box('cab%d' % i, (0, 0, z + 0.215), (W, D, 0.43), tolex, bevel=0.02)
@@ -50,22 +51,22 @@ def amp_stack():
         K.cyl('knob', (-0.2 + k * 0.055, -D * 0.45 - 0.012, 0.88 + 0.15), 0.013, 0.018, black('knob_black', '#101014'), axis='Y', segs=10)
     K.ball('jewel', (0.22, -D * 0.45 - 0.01, 0.88 + 0.06), 0.014, K.emissive('jewel', '#ff3020', 1.2))
     K.box('logoplate', (0, -D * 0.45 - 0.003, 0.88 + 0.055), (0.2, 0.01, 0.09), black('logo_plate', '#101014'))
-    centred_text('logo', 'AMP', 0.88 + 0.035, 2 * PX, -D * 0.45 - 0.01, gold, depth=0.012)
+    K.text3d('logo', 'AMP', 0.05, (0, -D * 0.45 - 0.01, 0.88 + 0.035), gold, depth=0.003)
     K.box('handle', (0, 0, 1.1 + 0.01), (0.16, 0.04, 0.02), black('handle', '#101014'), bevel=0.008)
     spec([48, 96], pitch=0)
 
 
 def drum_kit():
-    shell = K.mat('drum_shell', '#5a3a8a', rough=0.25)
-    head = K.mat('drum_head', '#f4f0f0', rough=0.6)
-    gold = K.mat('cymbal', '#e8c040', rough=0.25)
+    shell = K.mat('drum_shell', '#4a2a78', rough=0.15, coat=1.0, metal=0.3, grime=0.1)
+    head = K.mat('drum_head', '#e8e2d6', rough=0.6, grime=0.25)
+    gold = K.mat('cymbal', '#c8a040', rough=0.3, metal=1.0, grime=0.2)
     # bass drum facing the audience with the club's name
     K.cyl('kick', (0, 0.05, 0.22), 0.22, 0.3, shell, axis='Y', segs=28)
     K.cyl('kickhead', (0, -0.105, 0.22), 0.205, 0.012, head, axis='Y', segs=28)
     K.cyl('kickhoop', (0, -0.1, 0.22), 0.222, 0.02, chrome(), axis='Y', segs=28)
     red = K.mat('kick_logo', '#c81e5a', rough=0.5)
-    centred_text('logo1', 'STICKY', 0.24, 1 * PX, -0.115, red, 0.008)
-    centred_text('logo2', 'FLOOR', 0.24 - 7 * PX, 1 * PX, -0.115, red, 0.008)
+    K.text3d('logo1', 'STICKY', 0.07, (0, -0.112, 0.235), red, depth=0.0)
+    K.text3d('logo2', 'FLOOR', 0.07, (0, -0.112, 0.16), red, depth=0.0)
     # toms on the bass drum, floor tom, snare
     for sx in (-1, 1):
         K.cyl('tom', (sx * 0.12, 0.07, 0.5), 0.1, 0.11, shell, rot=(-20, 0, 0), segs=20)
@@ -113,7 +114,7 @@ def bar_stool():
 
 
 def table():
-    wood = K.mat('table_wood', '#8a5a2a', rough=0.5, pattern='stripes', color2='#74481e', scale=30)
+    wood = K.mat('table_wood', '#6a4422', rough=0.35, pattern='stripes', color2='#5a381a', scale=30, coat=0.3, grime=0.35)
     K.cyl('top', (0, 0, 0.44), 0.3, 0.04, wood, segs=32, bevel=0.012)
     K.capsule('stem', (0, 0, 0.42), (0, 0, 0.03), 0.03, material=black('table_iron', '#26262e'))
     K.cyl('foot', (0, 0, 0.015), 0.18, 0.03, black('table_iron', '#26262e'), segs=24, r2=0.15)
@@ -127,10 +128,10 @@ def table():
 
 
 def disco_ball():
-    tiles = K.mat('mirror_tiles', '#d8dce8', rough=0.15, pattern='checker', color2='#7a8094', scale=40)
+    tiles = K.mat('mirror_tiles', '#d8dce8', rough=0.08, metal=1.0, pattern='checker', color2='#8a90a0', scale=60)
     ball = K.ball('ball', (0, 0, 0.2), 0.17, tiles, segs=24, rings=14)
     K.capsule('chain', (0, 0, 0.37), (0, 0, 0.5), 0.006, material=chrome())
-    glint = K.emissive('glint', '#ffffff', 1.0)
+    glint = K.emissive('glint', '#ffffff', 6.0)
     pts = [(0.06, 0.28), (-0.09, 0.16), (0.1, 0.12), (-0.03, 0.08), (0.12, 0.24), (-0.11, 0.26)]
     ball.rotation_mode = 'XYZ'
     glints = []
@@ -151,7 +152,7 @@ def disco_ball():
 
 
 def toilet():
-    white = K.mat('porcelain', '#f4f4f8', rough=0.15)
+    white = K.mat('porcelain', '#ece8e0', rough=0.1, coat=0.5, grime=0.35)
     K.cyl('pedestal', (0, 0.02, 0.1), 0.08, 0.2, white, r2=0.1, segs=20)
     K.ball('bowl', (0, -0.03, 0.24), (0.14, 0.17, 0.07), white)
     K.cyl('seat', (0, -0.03, 0.31), 0.14, 0.025, K.mat('seat_teal', '#2e9a8a', rough=0.3), segs=24)
@@ -162,22 +163,23 @@ def toilet():
 
 
 def neon_sign():
-    board = K.mat('sign_board', '#1a1622', rough=0.6)
+    board = K.mat('sign_board', '#141216', rough=0.6, grime=0.2)
     K.box('board', (0, 0.02, 0.2), (0.72, 0.03, 0.42), board, bevel=0.012)
-    K.box('rim', (0, 0.035, 0.2), (0.76, 0.02, 0.46), K.mat('sign_rim', '#45305f', rough=0.4), bevel=0.01)
-    pink = K.emissive('neon_pink', '#ff4ab0', 1.0)
-    cyan = K.emissive('neon_cyan', '#4ae8ff', 1.0)
-    rock = centred_text('rock', 'ROCK', 0.2, 3 * PX, -0.002, pink, 0.012)
-    nroll = centred_text('nroll', 'N ROLL', 0.0625, 2 * PX, -0.002, cyan, 0.012)
-    # frame 2: the K flickers off (the K's pixels are the last ones in the 'rock' mesh)
-    dead = centred_text('rock_dead', 'ROC', 0.2, 3 * PX, -0.002, pink, 0.012)
-    kdark = K.mat('neon_off', '#5a2848', rough=0.4)
-    kk = K.pixel_text('k_off', 'K', round(-K.text_width('ROCK', 3 * PX) / 2 / PX) * PX + 12 * 3 * PX, 0.2, 3 * PX, -0.002, kdark, 0.012)
-    for ob, vis in ((rock, (1, 0)), (dead, (0, 1)), (kk, (0, 1))):
+    K.box('rim', (0, 0.035, 0.2), (0.76, 0.02, 0.46), K.mat('sign_rim', '#2a2430', rough=0.3, metal=1.0), bevel=0.01)
+    pink = K.emissive('neon_pink', '#ff2e88', 4.0)
+    cyan = K.emissive('neon_cyan', '#20e0ff', 4.0)
+    off = K.mat('neon_off', '#4a2a3c', rough=0.15, coat=1.0)
+    x0 = -0.26
+    rock = K.text3d('rock', 'ROCK', 0.2, (x0, -0.002, 0.19), pink, depth=0.0, bevel=0.008, align='LEFT')
+    roc = K.text3d('roc', 'ROC', 0.2, (x0, -0.004, 0.19), pink, depth=0.0, bevel=0.008, align='LEFT')
+    dark = K.text3d('rock_off', 'ROCK', 0.2, (x0, 0.004, 0.19), off, depth=0.0, bevel=0.007, align='LEFT')
+    K.text3d('nroll', 'N ROLL', 0.11, (0, -0.002, 0.04), cyan, depth=0.0, bevel=0.005)
+    # frame 2: the K flickers off (the dark tube behind shows through)
+    for ob, vis in ((rock, (1, 0)), (roc, (0, 1)), (dark, (0, 1))):
         for f, v in zip((1, 5), vis):
             ob.hide_render = not v
             ob.keyframe_insert('hide_render', frame=f)
-    spec([64, 40], {'idle': [1, 5]}, pitch=0, lines=0)
+    spec(actions={'idle': [1, 5]}, pitch=0)
 
 
 def speaker():
@@ -208,12 +210,12 @@ def crate():
             K.ball('ballcorner', (sx * 0.19, -0.19, z), 0.03, chrome())
     K.box('latch', (0, -0.21, 0.3), (0.08, 0.02, 0.04), chrome(), bevel=0.006)
     K.box('handle', (0, -0.21, 0.24), (0.1, 0.02, 0.02), black('handle', '#101014'), bevel=0.006)
-    centred_text('fragile', 'FRAGILE', 0.05, 1 * PX, -0.205, K.mat('stencil', '#e8e4f0'), 0.01)
+    K.text3d('fragile', 'FRAGILE', 0.05, (0, -0.206, 0.05), K.mat('stencil', '#d8d4cc', rough=0.7, grime=0.3), depth=0.0)
     spec([40, 40], pitch=0)
 
 
 def trash_can():
-    metal = K.mat('can_metal', '#7c8692', rough=0.4, pattern='stripes', color2='#5a626e', scale=40)
+    metal = K.mat('can_metal', '#6c7480', rough=0.4, metal=1.0, pattern='stripes', color2='#4a525e', scale=40, grime=0.5)
     K.cyl('can', (0, 0, 0.2), 0.16, 0.4, metal, r2=0.18, segs=24)
     for z in (0.08, 0.32):
         K.cyl('rib', (0, 0, z), 0.175, 0.02, K.mat('can_rib', '#9aa4b0'), segs=24)
@@ -262,7 +264,7 @@ def mixing_desk():
 
 
 def van():
-    paint = K.mat('van_paint', '#5a3a8a', rough=0.35)
+    paint = K.mat('van_paint', '#4a3470', rough=0.3, coat=0.5, grime=0.4)
     glass = K.mat('van_glass', '#1a2a4a', rough=0.1)
     L, W = 2.9, 1.2  # the van's long side faces the camera
     K.box('body', (0, 0, 0.95), (L, W, 1.25), paint, bevel=0.12, segments=3)
@@ -277,11 +279,9 @@ def van():
     for i in range(12):  # painted flames licking up from the stripe
         x = -1.3 + i * 0.22
         K.slab('flame', [(-0.07, 0.0), (0.09, 0.0), (0.12, 0.17), (0.02, 0.07)], 0.01, fire, plane='XZ', at=(x, -W / 2 - 0.009, 0.69))
-    yellow = K.mat('van_text', '#fff070', rough=0.4)
-    w = K.text_width('SHRED DEAD', 4 * PX)
-    K.pixel_text('t1', 'SHRED DEAD', round((-0.25 - w / 2) / PX) * PX, round(0.98 / PX) * PX, 4 * PX, -W / 2 - 0.012, yellow, 0.01)
-    w2 = K.text_width('WORLD TOUR', 2 * PX)
-    K.pixel_text('t2', 'WORLD TOUR', round((-0.25 - w2 / 2) / PX) * PX, round(0.8 / PX) * PX, 2 * PX, -W / 2 - 0.012, K.mat('van_text2', '#ffffff'), 0.01)
+    yellow = K.mat('van_text', '#ffd400', rough=0.35, grime=0.2)
+    K.text3d('t1', 'SHRED DEAD', 0.22, (-0.25, -W / 2 - 0.006, 0.93), yellow, depth=0.002)
+    K.text3d('t2', 'WORLD TOUR', 0.09, (-0.25, -W / 2 - 0.006, 0.8), K.mat('van_text2', '#ece8e0', rough=0.4, grime=0.2), depth=0.002)
     for x in (-1.0, 1.25):
         K.cyl('tyre', (x, -0.42, 0.3), 0.3, 0.26, black('tyre', '#16161c'), axis='Y', segs=28, bevel=0.03)
         K.cyl('hub', (x, -0.56, 0.3), 0.13, 0.02, K.mat('hubcap', '#8a94a0', rough=0.3), axis='Y', segs=20)
@@ -303,7 +303,11 @@ BUILDERS = {'amp_stack': amp_stack, 'drum_kit': drum_kit, 'mic_stand': mic_stand
 
 
 def build(name):
+    import bpy
     K.reset()
     BUILDERS[name]()
-    import bpy
-    bpy.context.scene.frame_set(1)
+    sc = bpy.context.scene
+    sc.frame_set(1)
+    spec_ = S.get_spec(sc)
+    spec_['frame'] = S.auto_frame(sc, spec_, margin=1.06)
+    S.set_spec(spec_)

@@ -318,7 +318,7 @@ Level, `SD.LEVELS[id]`:
 ```
 { id, name,
   song: { bpm, key: 'E', mode: 'minor', chords: ['Em','C','G','D'] },
-  fog: { color: [r,g,b], density },  ambient: [r,g,b],
+  fog: { color: [r,g,b], density },  ambient: [r,g,b],  exposure?: number (multiplier, default 1),
   legend: { '<char>': CellDef }, rows: ['<one char per cell>', ...],
   lights: [ { x, y, z, color:[r,g,b], radius, intensity, mode, beatSync? } ],   // mode: steady|flicker|pulse|beat|disco|strobe
   things: [ { type, x, y, angle?, id?, appear?: 'phase:<name>', secret?: true, props? } ],
@@ -369,8 +369,11 @@ fps, loop } }, fullbright? }`. Packed art, `SD.ASSETS` (from `js/gen/assets.js`)
   {page, x, y, w, h} } }` — pages at most 2048x2048 each (engine loads them as one TEXTURE_2D_ARRAY, so all pages
   share one size: the packer pads to the largest); `normals[i]` matches page i pixel-for-pixel (null = flat).
   Angle omission and mirroring as before (a mirrored frame also mirrors its normal's x).
-- `view: { pages: [...], normals: [...], regions: { '<weapon>/<state>_<frame>': {page, x, y, w, h, sx, sy} } }` —
-  first-person view-model frames; `sx, sy` = where the frame's top-left sits on the 640x360 screen at rest.
+- `view: { pages: [...], normals: [...], rough: [...], regions: { '<weapon>/<state>_<frame>': {page, x, y, w, h, sx, sy} } }` —
+  first-person view-model frames; `sx, sy` = where the frame's top-left sits on the 1280x720 reference screen at rest.
+- `sprites.ref` / `view.ref` = `[W, H]`: the page size the region pixel coordinates refer to (the lite pack keeps the
+  high pack's coordinates on half-size pages; the engine divides by `ref`, default = the page's own size).
+- Frames on a page keep at least 16 px of gutter (mipmaps sample that far).
 - `hud: { image, regions: { 'icons/<name>': ..., 'faces/<name>': ... } }` (weapons moved to `view`).
 - `sounds: { name: dataURL }` (optional recorded audio).
 Colour is straight (non-premultiplied) alpha with soft edges; the engine premultiplies on upload and samples with

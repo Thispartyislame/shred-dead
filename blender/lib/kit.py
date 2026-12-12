@@ -71,12 +71,16 @@ def mat(name, color, rough=0.6, emit=None, emit_strength=1.0, pattern=None, colo
             sep = nt.nodes.new('ShaderNodeSeparateXYZ')
             nt.links.new(mp.outputs['Vector'], sep.inputs[0])
             src = sep.outputs['Z' if pattern == 'hstripes' else 'X']
-            if pattern == 'diag':
+            if pattern == 'diag':  # x + y + z: diagonal on walls (XZ) and on flat (XY) parts alike
                 ad = nt.nodes.new('ShaderNodeMath')
                 ad.operation = 'ADD'
                 nt.links.new(sep.outputs['X'], ad.inputs[0])
                 nt.links.new(sep.outputs['Z'], ad.inputs[1])
-                src = ad.outputs[0]
+                ad2 = nt.nodes.new('ShaderNodeMath')
+                ad2.operation = 'ADD'
+                nt.links.new(ad.outputs[0], ad2.inputs[0])
+                nt.links.new(sep.outputs['Y'], ad2.inputs[1])
+                src = ad2.outputs[0]
             fr = nt.nodes.new('ShaderNodeMath')
             fr.operation = 'FRACT'
             nt.links.new(src, fr.inputs[0])
@@ -533,3 +537,21 @@ def pixel_text(name, text, x0, z0, px, y, material, depth=0.01, plane='XZ', coll
                 bmesh.ops.create_cube(bm, size=1.0, matrix=m)
         cx += 4
     return _obj(name, bm, material, smooth=False, coll=coll)
+
+
+def text3d(name, text, size, at, material, depth=0.004, bevel=0.0, align='CENTER', rot=(90, 0, 0), font_bold=True):
+    """Real text (Blender font) standing in the XZ plane facing -Y: signs, stencils, neon (bevel = tube radius)."""
+    cu = bpy.data.curves.new(name, 'FONT')
+    cu.body = text
+    cu.size = size
+    cu.align_x = align
+    cu.align_y = 'BOTTOM'
+    cu.extrude = depth
+    cu.bevel_depth = bevel
+    cu.bevel_resolution = 2
+    ob = bpy.data.objects.new(name, cu)
+    ob.location = at
+    ob.rotation_euler = [math.radians(a) for a in rot]
+    cu.materials.append(material)
+    link(ob)
+    return ob

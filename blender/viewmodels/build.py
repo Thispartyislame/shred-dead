@@ -442,7 +442,7 @@ def animate(weapon, inst, P, strings, pick, fret, M):
     breathe = rotate_about(t(rest, (0, 0, -0.006)), (0, 1, 0), 0.6, chest)
     # idle: breathing loop (1 -> 5 is a full cycle)
     key(1, rest); key(3, breathe); key(5, rest)
-    marks('idle', [1, 2, 3, 4])
+    marks('idle', [1])  # the HUD adds the breathing bob
     # fire: strum. The pick sweeps from the bass strings across to the treble side, the strings flash and blur,
     # small recoil, back to rest
     key(10, rest)
@@ -454,7 +454,7 @@ def animate(weapon, inst, P, strings, pick, fret, M):
         pick_rot=math.radians(-14), glow=5.0, thick=1.9)
     key(17, t(rest, (0.0, -0.005, -0.003)), pick_off=(0.0, -0.022, 0.012), pick_rot=math.radians(-6), glow=1.5, thick=1.3)
     key(19, rest)
-    marks('fire', [11, 12, 13, 14, 15, 17])
+    marks('fire', [11, 12, 13, 17])
     # bash: pull back, swing the body up and forward at the screen like a club, then return
     wind = rotate_about(rotate_about(t(rest, (0.06, -0.05, -0.05)), (0, 1, 0), 12, chest), (1, 0, 0), -8, chest)
     up = pose_matrix(Vector((0.10, 0.34, -0.22)), Vector((-0.55, -0.55, -0.62)), Vector((0.1, -0.75, 0.6)))
@@ -462,12 +462,12 @@ def animate(weapon, inst, P, strings, pick, fret, M):
     back = pose_matrix(Vector((0.08, 0.36, -0.26)), Vector((-0.7, -0.2, -0.3)), Vector((0.05, 0.2, 0.95)))
     key(21, rest); key(23, wind); key(25, up, hide_pick=True); key(27, hit, hide_pick=True); key(29, back, hide_pick=True)
     key(31, rotate_about(t(rest, (0.02, 0.0, -0.03)), (0, 1, 0), 5, chest)); key(33, rest)
-    marks('bash', [22, 23, 25, 26, 27, 29, 31])
+    marks('bash', [23, 25, 27, 29, 31])
     # raise: comes up from below (raise_0 lowest; the last raise frame is the idle pose)
     key(41, rotate_about(t(rest, (0.05, -0.02, -0.30)), (0, 1, 0), 18, chest))
     key(43, rotate_about(t(rest, (0.02, -0.01, -0.12)), (0, 1, 0), 7, chest))
     key(45, rest)
-    marks('raise', [41, 42, 43, 45])
+    marks('raise', [41, 43, 45])
     sc.frame_start = 1
     sc.frame_end = 45
 

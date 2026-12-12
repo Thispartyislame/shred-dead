@@ -1,7 +1,8 @@
 // Sprite definitions (contract C6): SD.SPRITES[name] = { size:[w,h], scale, angles, anims:{name:{frames,fps,loop}}, fullbright? }
 // Art lives in art/sprites/<name>/<anim>_<angle>_<frame>.png (+ optional _n.png normal map) and is packed into
-// SD.ASSETS.sprites (pages + normal pages) by tools/pack-assets.js. Characters and most props are rendered from
-// art/blender/<name>.blend by blender/render.py (80 px per unit); the rest are the build-1 pixel art (tools/gen-art.js).
+// SD.ASSETS.sprites (pages + normal + roughness pages) by tools/pack-assets.js. Characters (160 px per unit) and props
+// (128 px per unit) are rendered from art/blender/<name>.blend by blender/render.py; pickups and fx are still the
+// build-1 pixel art (tools/gen-art.js, 64 px per unit). Animation timing keeps the build-1 durations with more frames.
 // 8-angle sprites (same rule as the engine's E.angleIndex): angle 0 faces the viewer, angle 2 faces screen-left (you see
 // its left side), angle 4 shows the back; 1 and 3 are the 3/4 views in between; 5-7 are mirrors of 3-1. Feet are at the bottom centre of the frame.
 // Packed frames may be smaller than the drawn PNG: the packer trims empty space from the top and both sides equally,
@@ -12,19 +13,20 @@
 (function () {
   var SD = window.SD;
   function A(frames, fps, loop) { return { frames: frames, fps: fps, loop: !!loop }; }
-  function enemy() { return { idle: A(2, 2, true), walk: A(4, 8, true), attack: A(3, 8, false), pain: A(1, 6, false), death: A(7, 10, false) }; }
+  // same durations as build 1 (idle 1 s, walk 0.5 s, attack 0.375 s, pain 0.25 s, death 0.7 s), more frames
+  function enemy() { return { idle: A(6, 6, true), walk: A(8, 16, true), attack: A(6, 16, false), pain: A(3, 12, false), death: A(10, 14, false) }; }
   function one(frames, fps, loop) { return { idle: A(frames || 1, fps || 1, loop !== false) }; }
-  var C = 1 / 80, U = 1 / 64;
+  var C = 1 / 160, PR = 1 / 128, U = 1 / 64;
   SD.SPRITES = {
     // enemies (8 angles)
-    shredder: { size: [96, 120], scale: C, angles: 8, anims: enemy() },
-    grunge: { size: [96, 112], scale: C, angles: 8, anims: enemy() },
-    blues: { size: [96, 120], scale: C, angles: 8, anims: enemy() },
-    windmill: { size: [120, 112], scale: C, angles: 8, anims: enemy() },
-    lefty: { size: [160, 176], scale: C, angles: 8, anims: { idle: A(2, 3, true), walk: A(4, 7, true), attack: A(4, 8, false), pain: A(1, 6, false), death: A(8, 8, false) } },
-    // band (8 angles); drummer play is 4 frames at 140 bpm: one frame per eighth note -> 140/60*4 = 9.33 fps
-    drummer: { size: [88, 96], scale: C, angles: 8, anims: { play: A(4, 9.33, true) } },
-    bassist: { size: [96, 104], scale: C, angles: 8, anims: { play: A(4, 4.67, true), hide: A(2, 8, true) } },
+    shredder: { size: [196, 250], scale: C, angles: 8, anims: enemy() },
+    grunge: { size: [196, 250], scale: C, angles: 8, anims: enemy() },
+    blues: { size: [196, 250], scale: C, angles: 8, anims: enemy() },
+    windmill: { size: [240, 250], scale: C, angles: 8, anims: enemy() },
+    lefty: { size: [320, 360], scale: C, angles: 8, anims: { idle: A(6, 9, true), walk: A(8, 14, true), attack: A(8, 16, false), pain: A(3, 12, false), death: A(12, 12, false) } },
+    // band (8 angles); drummer play: 8 frames over 4 eighth notes at 140 bpm -> 140/60*8 = 18.67 fps
+    drummer: { size: [176, 200], scale: C, angles: 8, anims: { play: A(8, 18.67, true) } },
+    bassist: { size: [200, 210], scale: C, angles: 8, anims: { play: A(8, 9.33, true), hide: A(4, 16, true) } },
     // pickups
     nachos: { size: [32, 24], scale: U, angles: 1, anims: one() },
     energy_drink: { size: [16, 28], scale: U, angles: 1, anims: one() },
@@ -34,22 +36,21 @@
     power_encore: { size: [32, 32], scale: U, angles: 1, anims: one(4, 8), fullbright: true },
     weapon_twang_gun: { size: [52, 24], scale: U, angles: 1, anims: one() },
     weapon_low_end: { size: [64, 26], scale: U, angles: 1, anims: one() },
-    // props: 80 px per unit like the characters (player is 0.875 tall = 70 px); rendered in Blender (art/blender/)
-    // except disco_ball and coat_rack, which keep the build-1 pixel art (see blender/models/__init__.py)
-    amp_stack: { size: [48, 96], scale: C, angles: 1, anims: one() },
-    drum_kit: { size: [112, 88], scale: C, angles: 1, anims: one() },
-    mic_stand: { size: [32, 76], scale: C, angles: 1, anims: one() },
-    bar_stool: { size: [32, 40], scale: C, angles: 1, anims: one() },
-    table: { size: [56, 48], scale: C, angles: 1, anims: one() },
-    disco_ball: { size: [32, 40], scale: C, angles: 1, anims: one(4, 6), fullbright: true },
-    toilet: { size: [32, 48], scale: C, angles: 1, anims: one() },
-    neon_sign: { size: [64, 40], scale: C, angles: 1, anims: one(2, 1.5), fullbright: true },
-    speaker: { size: [40, 56], scale: C, angles: 1, anims: one() },
-    van: { size: [256, 160], scale: C, angles: 1, anims: one() },
-    crate: { size: [40, 40], scale: C, angles: 1, anims: one() },
-    trash_can: { size: [36, 44], scale: C, angles: 1, anims: one() },
-    coat_rack: { size: [40, 80], scale: C, angles: 1, anims: one() },
-    mixing_desk: { size: [72, 64], scale: C, angles: 1, anims: one() },
+    // props: 128 px per unit, rendered in Blender (art/blender/<name>.blend); sizes are measured from the art
+    amp_stack: { size: [48, 96], scale: PR, angles: 1, anims: one() },
+    drum_kit: { size: [112, 88], scale: PR, angles: 1, anims: one() },
+    mic_stand: { size: [32, 76], scale: PR, angles: 1, anims: one() },
+    bar_stool: { size: [32, 40], scale: PR, angles: 1, anims: one() },
+    table: { size: [56, 48], scale: PR, angles: 1, anims: one() },
+    disco_ball: { size: [32, 40], scale: PR, angles: 1, anims: one(4, 6), fullbright: true },
+    toilet: { size: [32, 48], scale: PR, angles: 1, anims: one() },
+    neon_sign: { size: [64, 40], scale: PR, angles: 1, anims: one(2, 1.5), fullbright: true },
+    speaker: { size: [40, 56], scale: PR, angles: 1, anims: one() },
+    van: { size: [256, 160], scale: PR, angles: 1, anims: one() },
+    crate: { size: [40, 40], scale: PR, angles: 1, anims: one() },
+    trash_can: { size: [36, 44], scale: PR, angles: 1, anims: one() },
+    coat_rack: { size: [40, 80], scale: PR, angles: 1, anims: one() },
+    mixing_desk: { size: [72, 64], scale: PR, angles: 1, anims: one() },
     // projectiles (looping) and effects (play once); centered: drawn centred on their position (engine rule for
     // projectile/fx entities), so the packer must not crop their frames (it crops the others from the top and sides)
     bolt_chord: { size: [24, 24], scale: U, angles: 1, anims: one(3, 15), fullbright: true, centered: true },

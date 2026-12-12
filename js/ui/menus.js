@@ -31,10 +31,14 @@ SD.ui = SD.ui || {};
     try { if (SD.audio && SD.audio.applySettings) SD.audio.applySettings(); } catch (e) {}
     try { if (SD.engine && SD.engine.applySettings) SD.engine.applySettings(SD.settings); } catch (e) {}
     try { if (SD.emit) SD.emit('settings', SD.settings); } catch (e) {}
+    if (M.applyTouchLook) M.applyTouchLook();
   }
   function lock() { try { if (SD.input && SD.input.requestLock) SD.input.requestLock(); } catch (e) {} }
   function unlockPointer() { try { if (SD.input && SD.input.exitLock) SD.input.exitLock(); else if (document.exitPointerLock && document.pointerLockElement) document.exitPointerLock(); } catch (e) {} }
   function state() { return SD.game && SD.game.state; }
+  function touch() { return !!(SD.device && SD.device.touch); }
+  function mobileApp() { return !!(SD.device && SD.device.mobile); }
+  M.touch = touch;
 
   // ---- Actions -----------------------------------------------------------------------------------------
   M.play = function () {
@@ -69,9 +73,16 @@ SD.ui = SD.ui || {};
     var m = el('div', 'items');
     m.appendChild(button('PLAY', M.play, 'big'));
     m.appendChild(button('OPTIONS', function () { M.push('options'); }));
-    m.appendChild(button('CONTROLS', function () { M.push('controls'); }));
+    if (!mobileApp()) m.appendChild(button('CONTROLS', function () { M.push('controls'); }));
     s.appendChild(m);
-    s.appendChild(el('p', 'hint', 'WASD MOVE - MOUSE AIM - CLICK SHRED - RIGHT CLICK BASH - 1-3 INSTRUMENTS - ESC PAUSE'));
+    s.appendChild(el('p', 'hint', touch() ? 'LEFT THUMB MOVE - DRAG RIGHT SIDE TO AIM - BUTTONS SHRED, BASH, JUMP - II PAUSES'
+      : 'WASD MOVE - MOUSE AIM - CLICK SHRED - RIGHT CLICK BASH - 1-3 INSTRUMENTS - ESC PAUSE'));
+    // C10: a phone that opened the PC page gets a small link to the mobile app (no redirect)
+    if (!mobileApp() && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '')) {
+      var a = el('a', 'mobile-link', 'ON A PHONE? OPEN THE MOBILE VERSION');
+      a.href = 'mobile.html'; a.setAttribute('data-nav', '1');
+      s.appendChild(a);
+    }
   };
   SCREENS.pause = function (s) {
     s.appendChild(el('h2', null, 'INTERMISSION'));
@@ -87,20 +98,35 @@ SD.ui = SD.ui || {};
     var st = settings();
     s.appendChild(el('h2', null, 'OPTIONS'));
     var m = el('div', 'items opts');
-    m.appendChild(slider('MOUSE SENSITIVITY', 0.2, 4, 0.05, st.sensitivity, function (v) { st.sensitivity = v; }, function (v) { return v.toFixed(2) + 'X'; }, 'sensitivity'));
-    m.appendChild(toggle('INVERT MOUSE Y', function () { return !!st.invertY; }, function (v) { st.invertY = v; }, 'invertY'));
+    if (!mobileApp()) {                         // the mobile app has no mouse or keyboard
+      m.appendChild(slider('MOUSE SENSITIVITY', 0.2, 4, 0.05, st.sensitivity, function (v) { st.sensitivity = v; }, function (v) { return v.toFixed(2) + 'X'; }, 'sensitivity'));
+    }
+    m.appendChild(toggle(mobileApp() ? 'INVERT LOOK Y' : 'INVERT MOUSE Y', function () { return !!st.invertY; }, function (v) { st.invertY = v; }, 'invertY'));
     m.appendChild(slider('FIELD OF VIEW', 70, 110, 1, st.fov, function (v) { st.fov = v; }, function (v) { return Math.round(v) + ' DEG'; }, 'fov'));
-    var RS = [0.5, 0.75, 1, 1.5, 2];
-    var ri = RS.indexOf(st.resScale); if (ri < 0) ri = 2;
-    m.appendChild(slider('RESOLUTION', 0, RS.length - 1, 1, ri, function (v) { st.resScale = RS[Math.round(v)]; },
-      function (v) { var r = RS[Math.round(v)]; return Math.round(640 * r) + 'X' + Math.round(360 * r); }, 'resScale'));
+    // Resolution: 50% / 720p / native (internal 1280x720 x resScale; native = the picture's size in device pixels)
+    var nat = nativeScale(), RS = [0.5, 1, nat], RL = ['50%', '720P', 'NATIVE'];
+    var ri = Math.abs(st.resScale - nat) < 0.01 && nat !== 1 ? 2 : st.resScale <= 0.75 ? 0 : 1;
+    m.appendChild(slider('RESOLUTION', 0, 2, 1, ri, function (v) { st.resScale = RS[Math.round(v)]; },
+      function (v) { var i = Math.round(v); return RL[i] + (i === 2 ? ' (' + Math.round(1280 * nat) + 'X' + Math.round(720 * nat) + ')' : ''); }, 'resScale'));
+    if (touch()) {
+      m.appendChild(slider('TOUCH LOOK SPEED', 0.2, 4, 0.05, st.touchSensitivity == null ? 1 : st.touchSensitivity,
+        function (v) { st.touchSensitivity = v; }, function (v) { return v.toFixed(2) + 'X'; }, 'touchSensitivity'));
+    }
+    if (mobileApp()) {
+      var tier = (SD.device && SD.device.tier) || 'lite';
+      m.appendChild(toggle('GRAPHICS', function () { return tier === 'high'; }, function (v) {
+        tier = v ? 'high' : 'lite';
+        var q = location.search.replace(/([?&])tier=[^&]*&?/, '$1').replace(/[?&]$/, '');
+        location.search = (q ? q + '&' : '?') + 'tier=' + tier;        // reloads with the other tier
+      }, 'tier', ['HIGH', 'LITE']));
+    }
     st.volume = st.volume || {};
     ['master', 'music', 'sfx'].forEach(function (k) {
       m.appendChild(slider((k === 'sfx' ? 'EFFECTS' : k.toUpperCase()) + ' VOLUME', 0, 1, 0.05, st.volume[k] == null ? 0.8 : st.volume[k],
         function (v) { st.volume[k] = v; }, function (v) { return Math.round(v * 100) + '%'; }, 'vol-' + k,
         function () { try { if (SD.audio && SD.audio.preview) SD.audio.preview(k === 'music' ? 'music' : 'sfx'); } catch (e) {} }));
     });
-    m.appendChild(button('KEY BINDINGS', function () { M.push('controls'); }));
+    if (!mobileApp()) m.appendChild(button('KEY BINDINGS', function () { M.push('controls'); }));
     m.appendChild(button('BACK', M.back));
     s.appendChild(m);
   };
@@ -203,10 +229,16 @@ SD.ui = SD.ui || {};
     row.appendChild(inp); row.appendChild(out);
     return row;
   }
-  function toggle(label, get, set, id) {
+  function nativeScale() {
+    var r = U.layout && U.layout.rect, h = r ? r.h * (r.dpr || 1) : window.innerHeight * (window.devicePixelRatio || 1);
+    return Math.max(0.5, Math.min(3, Math.round(h / 720 * 20) / 20));
+  }
+  M.nativeScale = nativeScale;
+  function toggle(label, get, set, id, names) {
+    names = names || ['ON', 'OFF'];
     var row = el('div', 'opt');
     row.appendChild(el('span', 'lbl', label));
-    var b = button(get() ? 'ON' : 'OFF', function () { set(!get()); b.textContent = get() ? 'ON' : 'OFF'; applySettings(); }, 'tog');
+    var b = button(get() ? names[0] : names[1], function () { set(!get()); b.textContent = get() ? names[0] : names[1]; applySettings(); }, 'tog');
     b.id = 'opt-' + id;
     row.appendChild(b); row.appendChild(el('span', 'val', ''));
     return row;
@@ -229,6 +261,45 @@ SD.ui = SD.ui || {};
   };
   M.rebuild = function () { var f = document.activeElement && document.activeElement.id; M.show(M.screen, M.data); if (f) { var e = document.getElementById(f); if (e) e.focus({ preventScroll: true }); } };
   M.hide = function () { if (!M.root) return; M.root.innerHTML = ''; M.root.classList.remove('on'); M.screen = null; M.stack = []; M.binding = null; };
+
+  // ---- Touch (C10): pause button, first-tap fullscreen + landscape lock + audio, rotate-your-phone screen ----------
+  // Touch look speed: core's drag-to-look factor (3.2 by default) times settings.touchSensitivity.
+  M.applyTouchLook = function () {
+    var I = SD.input; if (!I) return;
+    if (I._touchLookBase == null) I._touchLookBase = I.TOUCH_LOOK || 3.2;
+    var ts = SD.settings && SD.settings.touchSensitivity; I.TOUCH_LOOK = I._touchLookBase * (ts == null ? 1 : ts);
+  };
+  function setupTouch() {
+    document.body.classList.add('touch');
+    // the ui's own DOM pause button replaces core's on-canvas pause entry (the ui owns pause, C8)
+    try { if (SD.input && SD.input.setTouchLayout && SD.input.TOUCH_LAYOUT) SD.input.setTouchLayout(SD.input.TOUCH_LAYOUT.filter(function (b) { return b.action !== 'pause'; })); } catch (e) {}
+    M.applyTouchLook();
+    if (mobileApp()) document.body.classList.add('mobile');
+    var pb = el('button', 'touch-pause', 'II'); pb.type = 'button'; pb.id = 'touch-pause'; pb.setAttribute('aria-label', 'Pause');
+    // pointerdown, not click: core cancels touchstart during play (no scrolling), which also cancels the click
+    var doPause = function (e) { if (e) { e.preventDefault(); e.stopPropagation(); } if (state() === 'playing' && !SD.paused && SD.setPaused) SD.setPaused(true); };
+    pb.addEventListener('pointerdown', doPause);
+    pb.addEventListener('click', doPause);
+    document.body.appendChild(pb);
+    var rot = el('div', 'rotate'); rot.id = 'rotate';
+    rot.appendChild(el('div', 'rotate-icon', ''));
+    rot.appendChild(el('p', null, 'TURN YOUR PHONE SIDEWAYS TO ROCK'));
+    document.body.appendChild(rot);
+    var first = true;
+    window.addEventListener('pointerdown', function () {
+      if (!first) return; first = false;
+      try { if (SD.audio && SD.audio.unlock) SD.audio.unlock(); } catch (e) {}
+      if (SD.test) return;                                        // tests: no fullscreen
+      try {
+        var de = document.documentElement, rf = de.requestFullscreen || de.webkitRequestFullscreen;
+        var p = rf ? rf.call(de, { navigationUI: 'hide' }) : null;
+        var lockIt = function () { try { var o = screen.orientation; if (o && o.lock) o.lock('landscape').catch(function () {}); } catch (e) {} };
+        if (p && p.then) p.then(lockIt, function () {}); else lockIt();
+      } catch (e) {}
+    }, true);
+    var upd = function () { pb.classList.toggle('show', state() === 'playing' && !SD.paused && !M.screen); };
+    setInterval(upd, 200); M.updateTouch = upd;
+  }
   M.push = function (name) { M.stack.push(M.screen); M.show(name); };
   M.back = function () {
     if (M.stack.length) { M.show(M.stack.pop()); return; }
@@ -273,6 +344,7 @@ SD.ui = SD.ui || {};
       if (!e.repeat && isPauseKey(e.code) && state() === 'playing' && !SD.paused) { e.preventDefault(); if (SD.setPaused) SD.setPaused(true); }
     }, true);
     window.addEventListener('pointerdown', function () { M.lastDown = performance.now(); }, true);
+    if (touch()) setupTouch();
     // mouse buttons and wheel while rebinding
     window.addEventListener('mousedown', function (e) {
       if (!M.binding || performance.now() - M.binding.t < 150) return;

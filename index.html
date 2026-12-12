@@ -6,9 +6,18 @@
 <link rel="stylesheet" href="css/game.css">
 </head>
 <body>
-<canvas id="view" width="640" height="360"></canvas>
-<canvas id="hud" width="640" height="360"></canvas>
+<canvas id="view" width="1280" height="720"></canvas>
+<canvas id="hud" width="1280" height="720"></canvas>
 <div id="ui"></div>
+<script>
+// PC app (C10): high tier; touch controls only when the primary pointer is a touch screen. Test overrides: ?tier= ?touch=1
+window.SD = window.SD || {};
+(function (q) {
+  var coarse = !!(window.matchMedia && matchMedia('(pointer: coarse)').matches) && ('ontouchstart' in window);
+  var tier = /[?&]tier=(lite|high)/.exec(q);
+  SD.device = { touch: /[?&]touch=1/.test(q) || coarse, mobile: false, tier: tier ? tier[1] : 'high' };
+})(location.search);
+</script>
 <script src="js/core.js"></script>
 <script src="js/gen/assets.js"></script>
 <script src="js/engine/_load.js"></script>

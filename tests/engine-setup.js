@@ -117,11 +117,14 @@ async function openEngine(opts = {}) {
   const browser = await chromium.launch({
     args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required']
   });
-  const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
+  // opts.mobile: the mobile app profile (C10): landscape phone, touch, lite tier
+  const page = opts.mobile
+    ? await (await browser.newContext({ viewport: { width: 844, height: 390 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true })).newPage()
+    : await browser.newPage({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
   const errors = [];
   page.on('pageerror', e => errors.push(String(e && e.stack || e)));
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
-  await page.goto('file://' + path.join(ROOT, 'index.html') + '?test=1');
+  await page.goto('file://' + path.join(ROOT, 'index.html') + '?test=1' + (opts.mobile ? '&tier=lite&touch=1' : ''));
   await page.waitForFunction(() => window.SD && SD.engine && SD.engine.init && SD.collide, null, { timeout: 15000 });
   // let a UI boot (if present) finish first so it does not race our setup
   await page.waitForFunction(() => SD.ready, null, { timeout: 4000 }).catch(() => {});

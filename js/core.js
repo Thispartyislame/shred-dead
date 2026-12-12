@@ -1,6 +1,7 @@
 // Shred Dead core (owner: dev-engine). Contract C2 in CLAUDE.md.
 // Namespace, event bus, seeded RNG, fixed 60 Hz loop with render interpolation, systems, pause,
-// hit-stop, beat clock, input (keys, mouse, pointer lock), settings and the SD.debug test hooks.
+// hit-stop, beat clock, input (keys, mouse, pointer lock, touch), device profile (C10), settings and the SD.debug
+// test hooks.
 var SD = window.SD || {};
 window.SD = SD;
 
@@ -36,6 +37,26 @@ SD.rand = function () {
 };
 SD.randInt = function (n) { return Math.floor(SD.rand() * n); };
 
+// ---------------------------------------------------------------- device (C10)
+// The entry page sets SD.device before core runs (index.html = PC, high; mobile.html = mobile app, lite + touch).
+// If it is missing (older entry page, tools) core detects it: high tier unless ?tier=lite, touch from a coarse pointer.
+// ?tier=lite|high and ?touch=1|0 override either way (tests).
+(function () {
+  var q = location.search, d = SD.device;
+  if (!d || typeof d !== 'object') {
+    var coarse = false;
+    try { coarse = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches); } catch (e) { /* ignore */ }
+    d = { touch: coarse && ('ontouchstart' in window || (navigator.maxTouchPoints || 0) > 0),
+      mobile: /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || ''), tier: 'high' };
+  }
+  var mt = /[?&]tier=(lite|high)(&|$)/.exec(q), mo = /[?&]touch=(0|1)(&|$)/.exec(q);
+  if (mt) d.tier = mt[1];
+  if (mo) d.touch = mo[1] === '1';
+  d.tier = d.tier === 'lite' ? 'lite' : 'high';
+  d.touch = !!d.touch; d.mobile = !!d.mobile;
+  SD.device = d;
+})();
+
 // ---------------------------------------------------------------- settings
 SD.ACTIONS = ['forward', 'back', 'left', 'right', 'run', 'jump', 'use', 'fire', 'bash',
   'weapon1', 'weapon2', 'weapon3', 'weapon4', 'weapon5', 'weapon6', 'weapon7', 'weapon8', 'weapon9',
@@ -48,12 +69,15 @@ SD.defaultSettings = function () {
     next: ['WheelDown'], prev: ['WheelUp'], quickswap: ['KeyQ'], pause: ['Escape', 'KeyP']
   };
   for (var i = 1; i <= 9; i++) keys['weapon' + i] = ['Digit' + i];
-  return { sensitivity: 1, invertY: false, fov: 90, resScale: 1, volume: { master: 0.8, music: 0.7, sfx: 0.9 }, keys: keys };
+  // the mobile app (lite tier) starts at half resolution; the PC default is never changed by it (C10)
+  return { sensitivity: 1, invertY: false, fov: 90, resScale: SD.device.tier === 'lite' ? 0.5 : 1, volume: { master: 0.8, music: 0.7, sfx: 0.9 }, keys: keys };
 };
 
+// PC and mobile app keep separate saved settings, so the phone's choices never change the PC game.
+SD.settingsKey = SD.device.tier === 'lite' ? 'shreddead.settings.lite' : 'shreddead.settings';
 SD.loadSettings = function () {
   var s = SD.defaultSettings(), saved = null;
-  try { saved = JSON.parse(localStorage.getItem('shreddead.settings') || 'null'); } catch (e) { saved = null; }
+  try { saved = JSON.parse(localStorage.getItem(SD.settingsKey) || 'null'); } catch (e) { saved = null; }
   if (saved && typeof saved === 'object') {
     ['sensitivity', 'invertY', 'fov', 'resScale'].forEach(function (k) { if (saved[k] != null) s[k] = saved[k]; });
     if (saved.volume) for (var v in s.volume) if (typeof saved.volume[v] === 'number') s.volume[v] = saved.volume[v];
@@ -63,7 +87,7 @@ SD.loadSettings = function () {
 };
 SD.settings = SD.loadSettings();
 SD.saveSettings = function () {
-  try { localStorage.setItem('shreddead.settings', JSON.stringify(SD.settings)); } catch (e) { /* storage blocked: ignore */ }
+  try { localStorage.setItem(SD.settingsKey, JSON.stringify(SD.settings)); } catch (e) { /* storage blocked: ignore */ }
 };
 
 // ---------------------------------------------------------------- input
@@ -73,6 +97,7 @@ SD.saveSettings = function () {
   var lookAcc = { dx: 0, dy: 0 };
   var cur = {}, prev = {};
   var debugHeld = {};
+  var touchHeld = {}, touchHit = {};   // action -> held / went down since the last snapshot (touch controls)
 
   var input = SD.input = {
     look: { dx: 0, dy: 0 },
@@ -93,11 +118,13 @@ SD.saveSettings = function () {
     for (var i = 0; i < SD.ACTIONS.length; i++) {
       var a = SD.ACTIONS[i], codes = keys[a] || [], d = !!debugHeld[a], t = false;
       for (var j = 0; j < codes.length; j++) { if (held[codes[j]]) d = true; if (hit[codes[j]]) t = true; }
+      if (touchHeld[a]) d = true;
+      if (touchHit[a]) t = true;
       cur[a] = d;
       if (t && !prev[a]) tapped[a] = true;
     }
     input._tapped = tapped;
-    hit = {};
+    hit = {}; touchHit = {};
     // wheel "keys" are momentary
     held.WheelUp = held.WheelDown = false;
     var sens = 0.0022 * (SD.settings.sensitivity || 1);
@@ -105,7 +132,8 @@ SD.saveSettings = function () {
     lookAcc.dx = lookAcc.dy = 0;
   };
   input.setDebugHeld = function (o) { debugHeld = o || {}; };
-  input.clear = function () { for (var k in held) held[k] = false; hit = {}; lookAcc.dx = lookAcc.dy = 0; };
+  input.clear = function () { for (var k in held) held[k] = false; hit = {}; lookAcc.dx = lookAcc.dy = 0; touchHeld = {}; touchHit = {}; touches = {}; if (input.touchState) { input.touchState.stick = null; input.touchState.buttons = {}; } };
+  var touches = {};
 
   function playing() { return SD.game && SD.game.state === 'playing' && !SD.paused; }
 
@@ -116,7 +144,9 @@ SD.saveSettings = function () {
   });
   window.addEventListener('keyup', function (e) { release(e.code); });
   window.addEventListener('blur', function () { input.clear(); });
-  window.addEventListener('mousedown', function (e) { if (input.locked || SD.test) press('Mouse' + e.button); });
+  var lastTouch = -1e9;   // browsers send emulated mouse events after a tap: ignore those (a tap is not a click-to-fire)
+  function fromTouch() { return performance.now() - lastTouch < 1000; }
+  window.addEventListener('mousedown', function (e) { if (fromTouch()) return; if (input.locked || SD.test) press('Mouse' + e.button); });
   window.addEventListener('mouseup', function (e) { release('Mouse' + e.button); });
   window.addEventListener('contextmenu', function (e) { if (input.locked) e.preventDefault(); });
   window.addEventListener('wheel', function (e) {
@@ -134,6 +164,7 @@ SD.saveSettings = function () {
     if (!canvas || canvas._sdInput) return;
     canvas._sdInput = true;
     canvas.addEventListener('click', function () {
+      if (SD.device.touch && fromTouch()) return;   // no pointer lock on touch (C10)
       if (SD.game && SD.game.state === 'playing' && !SD.paused && document.pointerLockElement !== canvas && canvas.requestPointerLock) {
         try { var p = canvas.requestPointerLock(); if (p && p.catch) p.catch(function () {}); } catch (e) { /* ignore */ }
       }
@@ -153,6 +184,81 @@ SD.saveSettings = function () {
     if (c && c.requestPointerLock) { try { var p = c.requestPointerLock(); if (p && p.catch) p.catch(function () {}); } catch (e) { /* ignore */ } }
   };
   input.exitLock = function () { if (document.pointerLockElement && document.exitPointerLock) document.exitPointerLock(); };
+
+  // ---- touch (C10): only when SD.device.touch. Coordinates are normalised to the game view (#view's box):
+  // x in [0,1] across its width, y in [0,1] down its height, r = radius as a fraction of its height.
+  // Left half: a virtual stick appears where the thumb lands (move; pushed to the edge = run). Right half outside the
+  // buttons: drag to look. Buttons hold their action while touched. The ui draws touchButtons and touchState.stick.
+  input.TOUCH_LAYOUT = [
+    { id: 'fire', action: 'fire', x: 0.865, y: 0.60, r: 0.105, label: 'FIRE' },
+    { id: 'bash', action: 'bash', x: 0.735, y: 0.75, r: 0.075, label: 'BASH' },
+    { id: 'jump', action: 'jump', x: 0.950, y: 0.76, r: 0.065, label: 'JUMP' },
+    { id: 'use', action: 'use', x: 0.630, y: 0.80, r: 0.060, label: 'USE' },
+    { id: 'prev', action: 'prev', x: 0.840, y: 0.36, r: 0.055, label: '<' },
+    { id: 'next', action: 'next', x: 0.940, y: 0.36, r: 0.055, label: '>' },
+    { id: 'pause', action: 'pause', x: 0.960, y: 0.09, r: 0.050, label: 'II' }
+  ];
+  input.touchButtons = input.TOUCH_LAYOUT.slice();
+  input.setTouchLayout = function (list) { input.touchButtons = (list || input.TOUCH_LAYOUT).slice(); };
+  input.STICK_R = 0.13;          // stick travel radius (fraction of view height)
+  input.TOUCH_LOOK = 3.2;        // look: CSS px of drag -> mouse-px equivalents (then settings.sensitivity applies)
+  input.touchState = { stick: null, buttons: {} };   // stick: {x0,y0,x,y} normalised while a thumb is on it
+  function viewBox() {
+    var c = document.getElementById('view'), r = c && c.getBoundingClientRect();
+    return r && r.width > 0 ? r : { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
+  }
+  function norm(t, b) { return { x: (t.clientX - b.left) / b.width, y: (t.clientY - b.top) / b.height, px: t.clientX, py: t.clientY }; }
+  function buttonAt(p, b) {
+    var asp = b.width / b.height;
+    for (var i = 0; i < input.touchButtons.length; i++) {
+      var B = input.touchButtons[i], dx = (p.x - B.x) * asp, dy = p.y - B.y;
+      if (dx * dx + dy * dy <= B.r * B.r * 1.3) return B;
+    }
+    return null;
+  }
+  function stickActions(st) {
+    var b = viewBox(), asp = b.width / b.height, dx = (st.x - st.x0) * asp, dy = st.y - st.y0;
+    var len = Math.sqrt(dx * dx + dy * dy), R = input.STICK_R, dead = R * 0.25;
+    touchHeld.forward = dy < -dead && -dy > Math.abs(dx) * 0.4;
+    touchHeld.back = dy > dead && dy > Math.abs(dx) * 0.4;
+    touchHeld.left = dx < -dead && -dx > Math.abs(dy) * 0.4;
+    touchHeld.right = dx > dead && dx > Math.abs(dy) * 0.4;
+    touchHeld.run = len > R * 0.92;
+    ['forward', 'back', 'left', 'right', 'run'].forEach(function (a) { if (touchHeld[a] && !st.on[a]) touchHit[a] = true; st.on[a] = touchHeld[a]; });
+  }
+  function onTouch(e) {
+    if (!SD.device.touch) return;
+    lastTouch = performance.now();
+    var b = viewBox(), list = e.changedTouches, active = SD.game && SD.game.state === 'playing' && !SD.paused;
+    for (var i = 0; i < list.length; i++) {
+      var t = list[i], id = t.identifier, p = norm(t, b), T = touches[id];
+      if (e.type === 'touchstart') {
+        if (!active) continue;   // menus get their taps (ui)
+        var B = buttonAt(p, b);
+        if (B) { touches[id] = { kind: 'button', b: B }; touchHeld[B.action] = true; touchHit[B.action] = true; input.touchState.buttons[B.id] = true; }
+        else if (p.x < 0.5 && !input.touchState.stick) { touches[id] = { kind: 'stick' }; input.touchState.stick = { x0: p.x, y0: p.y, x: p.x, y: p.y, on: {} }; }
+        else touches[id] = { kind: 'look', px: p.px, py: p.py };
+      } else if (e.type === 'touchmove') {
+        if (!T) continue;
+        if (T.kind === 'stick') {
+          var st = input.touchState.stick, asp = b.width / b.height, dx = (p.x - st.x0) * asp, dy = p.y - st.y0, len = Math.sqrt(dx * dx + dy * dy), R = input.STICK_R;
+          if (len > R) { dx *= R / len; dy *= R / len; }
+          st.x = st.x0 + dx / asp; st.y = st.y0 + dy;
+          stickActions(st);
+        } else if (T.kind === 'look') {
+          lookAcc.dx += (p.px - T.px) * input.TOUCH_LOOK; lookAcc.dy += (p.py - T.py) * input.TOUCH_LOOK;
+          T.px = p.px; T.py = p.py;
+        }
+      } else {   // touchend / touchcancel
+        if (!T) continue;
+        if (T.kind === 'button') { touchHeld[T.b.action] = false; input.touchState.buttons[T.b.id] = false; }
+        else if (T.kind === 'stick') { input.touchState.stick = null; ['forward', 'back', 'left', 'right', 'run'].forEach(function (a) { touchHeld[a] = false; }); }
+        delete touches[id];
+      }
+    }
+    if (active && e.cancelable && e.type !== 'touchend') e.preventDefault();   // no scrolling / zooming while playing
+  }
+  ['touchstart', 'touchmove', 'touchend', 'touchcancel'].forEach(function (n) { window.addEventListener(n, onTouch, { passive: false }); });
 })();
 
 // ---------------------------------------------------------------- systems, pause, hit-stop, beat clock
@@ -341,7 +447,7 @@ SD._alpha = 1;
       var c = document.createElement('canvas');
       c.width = view.width; c.height = view.height;
       var g = c.getContext('2d');
-      g.imageSmoothingEnabled = false;
+      g.imageSmoothingEnabled = true;
       g.drawImage(view, 0, 0);
       if (hud) g.drawImage(hud, 0, 0, c.width, c.height);
       return c.toDataURL('image/png');

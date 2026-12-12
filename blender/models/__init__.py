@@ -12,11 +12,7 @@ for _n in PROPS:
 # Scripted but NOT used for the game: the build-1 pixel art (tools/gen-art.js) reads better for these. Steve can still
 # build/render one by name (`blender/build.py disco_ball` + `blender/render.py disco_ball`); once its .blend exists in
 # art/blender/, gen-art.js leaves that sprite to Blender.
-KEEP_BUILD1 = {
-    'disco_ball': 'the hand-placed mirror tiles and sparkle read better at 30 px than a rendered ball; it is fullbright, '
-                  'so normal-map lighting would add nothing',
-    'coat_rack': 'the drawn jacket and flannel shirt have readable shapes; the modelled coats come out as blobs at this size',
-}
+KEEP_BUILD1 = {}  # build 2 (HD): every character and prop comes from Blender now; pixel art no longer fits
 ALL = [n for n in CHARACTERS + PROPS if n not in KEEP_BUILD1]
 
 

@@ -96,8 +96,8 @@ function art2(mode) {
   };
 }
 
-module.exports = async function () {
-  const t = await H.openEngine({ level: LEVEL, art: art2 });
+module.exports = async function (opts) {
+  const t = await H.openEngine({ level: LEVEL, art: art2, mobile: !!(opts && opts.mobile) });
   const P = t.page;
   try {
     // page helpers: mean brightness (or colour) of a screen rect; lights; entities
@@ -295,13 +295,50 @@ module.exports = async function () {
       const N = 10, t0 = performance.now();
       for (let i = 0; i < N; i++) { SD.debug.step(17); SD.engine.render(1); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); }
       const s = SD.engine.stats;
-      const r = { ms: (performance.now() - t0) / N, lights: s.lights, sprites: s.sprites, calls: s.drawCalls, scene: s.sceneCalls, msaa: SD.engine.caps.msaa, view: s.view };
+      const r = { ms: (performance.now() - t0) / N, cap: SD.engine.maxLights, lights: s.lights, sprites: s.sprites, calls: s.drawCalls, scene: s.sceneCalls, msaa: SD.engine.caps.msaa, view: s.view };
       w.lights.length = 0; w.entities.length = 0;
       return r;
     });
     await H.saveShot(P, 'b2-perf');
-    console.log('  engine-normals perf (SwiftShader, 640x360, normal maps): ' + perf.ms.toFixed(1) + ' ms/frame, lights ' + perf.lights + ', sprites ' + perf.sprites + ', view ' + perf.view + ', draw calls ' + perf.calls);
-    check(perf.lights === 32 && perf.sprites === 30 && perf.view === 1 && perf.scene <= 6 && perf.calls <= 10, 'perf scene ' + JSON.stringify(perf));
+    console.log('  engine-normals perf (SwiftShader, 640x360, normal maps, ' + SD_TIER(perf) + '): ' + perf.ms.toFixed(1) + ' ms/frame, lights ' + perf.lights + ', sprites ' + perf.sprites + ', view ' + perf.view + ', draw calls ' + perf.calls);
+    check(perf.lights === perf.cap && perf.sprites === 30 && perf.view === 1 && perf.scene <= 6 && perf.calls <= 10, 'perf scene ' + JSON.stringify(perf));
+
+    // ---- HD pipeline: mipmaps on, HDR + AgX never clip to pure black or flood to white, roughness shapes the highlight
+    const hd = await P.evaluate(async (src) => {
+      const out = { mips: SD.engine.stats.mipmaps, float: SD.engine.caps.float };
+      SD.world.entities.length = 0;
+      const exp0 = SD.engine.exposure; SD.engine.exposure = 1.0; SD.engine.bloom = 0.3;
+      // a normal scene: one warm light in the room, camera across the floor
+      T.light(5.5, 3.0, 1.6, [1, 0.8, 0.6], 6, 1.6);
+      SD.debug.teleport(8.6, 6.6, -2.4, -0.1);
+      { const im = T.px(); let mn = 255, white = 0; for (let i = 0; i < im.d.length; i += 4) { mn = Math.min(mn, im.d[i], im.d[i + 1], im.d[i + 2]); if (Math.min(im.d[i], im.d[i + 1], im.d[i + 2]) > 250) white++; }
+        out.min = mn; out.white = white / (im.d.length / 4); }
+      // a very bright light: AgX rolls off, so even then only a small part of the frame reaches white
+      T.light(5.5, 3.0, 1.6, [1, 1, 1], 6, 12);
+      { const im = T.px(); let white = 0; for (let i = 0; i < im.d.length; i += 4) if (Math.min(im.d[i], im.d[i + 1], im.d[i + 2]) > 250) white++; out.hotWhite = white / (im.d.length / 4); }
+      // roughness: the floor's highlight under a low light, rough 0.95 vs 0.15 (same albedo and normals)
+      const base = new Function('return (' + src + ')()')();
+      async function withRough(v) {
+        const c = document.createElement('canvas'); c.width = 64; c.height = 64 * base.textures.names.length;
+        const g = c.getContext('2d'); g.fillStyle = 'rgb(' + v + ',' + v + ',' + v + ')'; g.fillRect(0, 0, c.width, c.height);
+        await SD.engine.loadAtlases(Object.assign({}, base, { textures: Object.assign({}, base.textures, { normals: null, rough: c.toDataURL() }) }));   // flat floor
+        SD.debug.teleport(5.5, 6.5, -Math.PI / 2, -0.35);
+        T.light(5.5, 3.6, 0.35, [1, 1, 1], 4, 1.2);
+        const im = T.px(), s = im.w / 640; let peak = 0, sum = 0, n = 0;
+        for (let y = 120; y < 340; y++) for (let x = 200; x < 440; x++) { const i = ((im.h - 1 - Math.round(y * s)) * im.w + Math.round(x * s)) * 4, l = (im.d[i] + im.d[i + 1] + im.d[i + 2]) / 3; peak = Math.max(peak, l); sum += l; n++; }
+        return { peak: Math.round(peak), mean: Math.round(sum / n) };
+      }
+      out.rough = await withRough(242); out.gloss = await withRough(38);
+      await SD.engine.loadAtlases(base);
+      SD.engine.exposure = exp0; SD.engine.bloom = 0;
+      return out;
+    }, art2.toString());
+    console.log('  engine-normals HD: ' + JSON.stringify(hd));
+    check(hd.mips, 'textures should be mipmapped');
+    check(hd.min >= 9 && hd.white < 0.01, 'normal scene: no pure black (floor ~#0d0b0a) and no white flood: ' + JSON.stringify(hd));
+    check(hd.hotWhite < 0.15, 'tone mapping should roll off a very bright light: ' + JSON.stringify(hd));
+    check(hd.gloss.peak > hd.rough.peak + 15, 'a glossy floor should show a stronger highlight than a rough one: ' + JSON.stringify(hd));
+    await H.saveShot(P, 'b2-hd-gloss-floor');
 
     // ---- flat fallback: build-2 layout with every normal null; walls symmetric, view model drawn
     await P.evaluate(async (src) => { const A = new Function('return (' + src + ')("flat")')(); await SD.engine.loadAtlases(A); }, art2.toString());
@@ -335,6 +372,7 @@ module.exports = async function () {
     check(!errs.length, 'page errors: ' + errs.join(' | '));
   } finally { await t.close(); }
 };
+function SD_TIER(p) { return p.cap === 16 ? 'lite' : 'high, msaa ' + p.msaa; }
 function T_lum(c) { return (c[0] + c[1] + c[2]) / 3; }
 module.exports.art2 = art2;
 module.exports.LEVEL = LEVEL;

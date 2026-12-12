@@ -98,7 +98,7 @@ module.exports = async function () {
       // event bus
       let got = 0; const fn = d => { got += d.v; }; SD.on('x', fn); SD.emit('x', { v: 2 }); SD.off('x', fn); SD.emit('x', { v: 5 }); out.bus = got;
       // settings
-      out.settings = [SD.settings.fov, SD.settings.resScale, SD.settings.keys.forward[0], typeof SD.saveSettings];
+      out.settings = [SD.settings.fov, SD.defaultSettings().resScale, SD.settings.keys.forward[0], typeof SD.saveSettings];
       SD.saveSettings();
       // state() shape
       const st = SD.debug.state(); out.stateKeys = Object.keys(st).sort().join(',');

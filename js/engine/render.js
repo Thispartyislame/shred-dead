@@ -1,10 +1,12 @@
 // WebGL2 renderer (owner: dev-engine).
 // SD.engine.init(canvas) -> Promise, SD.engine.buildLevel(world) (called by loadLevel), SD.engine.render(alpha).
-// Pipeline: world + sprites drawn into a low-res framebuffer (640x360 * resScale) with per-pixel coloured lights and
-// fog, then the first-person view model (SD.view.weapon, C9) on top, then one post pass (screen flash, vignette) to the #view canvas, which is sized to the internal resolution and
-// upscaled by CSS with image-rendering: pixelated.
+// Pipeline (HD from build 2): world + sprites into an HDR target (RGBA16F, 4x MSAA when available; 1280x720 *
+// resScale) with per-pixel coloured lights (normal + roughness maps, GGX specular) and fog, the first-person view model
+// (SD.view.weapon, C9) on top, MSAA resolve, quarter-res bloom, then a post pass (exposure, AgX tone map, black floor,
+// vignette, screen flash) to the #view canvas, sized to the internal resolution. Mobile app (lite tier, C10): no
+// MSAA, eighth-res bloom, 16 lights.
 //
-// Light leaking: every frame up to MAX_LIGHTS lights are chosen (nearest to the camera first). Each light has a
+// Light leaking: every frame up to E.maxLights lights are chosen (nearest to the camera first). Each light has a
 // "reach" set of cells: a flood fill from the light's cell through open cells (walls and closed doors stop it,
 // glass lets it through) up to its radius in path length. The reach sets become one 32-bit mask per cell in an R32UI
 // texture; the fragment shader only adds light i where bit i of the fragment's cell is set. So a light never shines
@@ -45,8 +47,10 @@
   var flashes = [];     // muzzle flashes {x,y,z,color,radius,intensity,t0}
   var screenFlash = null, shakeState = null;
   E.ready = false;
+  E.maxLights = MAX_LIGHTS;
   E.exposure = EXPOSURE;   // tunable at runtime (levels may set level.exposure as a multiplier)
   E.bloom = BLOOM_K;
+  E.look = [1.3, 1.3];   // AgX look: [contrast power, saturation]
   E.stats = { drawCalls: 0, lights: 0, sprites: 0, cpuMs: 0 };
   E.images = {};        // decoded atlases (HTMLImageElement) for 2D canvas users (HUD)
 
@@ -181,7 +185,7 @@
   var PFS = [
     '#version 300 es',
     'precision highp float; uniform sampler2D uImg; uniform sampler2D uBloom; uniform vec4 uFlash; uniform float uExp; uniform float uInScale;',
-    'uniform float uBloomK; uniform vec3 uBlack; uniform float uVig;',
+    'uniform float uBloomK; uniform vec3 uBlack; uniform float uVig; uniform vec2 uLook;',
     'in vec2 vUV; out vec4 o;',
     'vec3 agxCurve(vec3 x){ vec3 x2=x*x; vec3 x4=x2*x2;',
     '  return 15.5*x4*x2 - 40.14*x4*x + 31.96*x4 - 6.868*x2*x + 0.4298*x2 + 0.1191*x - 0.00232; }',
@@ -190,7 +194,12 @@
     '  const mat3 Mi = mat3(1.19687900512017, -0.0528968517574562, -0.0529716355144438, -0.0980208811401368, 1.15190312990417, -0.0980434501171241, -0.0990297440797205, -0.0989611768448433, 1.15107367264116);',
     '  const float lo = -12.47393, hi = 4.026069;',
     '  v = M * max(v, vec3(1e-10)); v = clamp(log2(v), lo, hi); v = (v - lo) / (hi - lo);',
-    '  return clamp(Mi * agxCurve(v), 0.0, 1.0); }',
+    '  v = agxCurve(v);',
+    // AgX "punchy"-style look: a little more contrast and saturation for the low-key club with a glossy show layer
+    '  float l = dot(v, vec3(0.2126, 0.7152, 0.0722));',
+    '  v = pow(max(v, vec3(0.0)), vec3(uLook.x)); l = pow(max(l, 0.0), uLook.x);',
+    '  v = l + uLook.y * (v - l);',
+    '  return clamp(Mi * v, 0.0, 1.0); }',
     'void main(){',
     '  vec3 h = texture(uImg, vUV).rgb * uInScale + texture(uBloom, vUV).rgb * uBloomK;',
     '  vec3 c = agx(h * uExp);',
@@ -679,7 +688,7 @@
     if (!lastCam || Math.abs(cam.x - lastCam.x) + Math.abs(cam.y - lastCam.y) > 1.5) fades = {};
     lastCam = { x: cam.x, y: cam.y };
     var step = dt / FADE_S, out = [], seen = {}, want = {}, fresh = [];
-    for (var i = 0; i < list.length; i++) { seen[list[i].key] = true; if (i < MAX_LIGHTS) want[list[i].key] = true; }
+    for (var i = 0; i < list.length; i++) { seen[list[i].key] = true; if (i < E.maxLights) want[list[i].key] = true; }
     // lights already on screen keep their slot: fade up if still wanted, fade down (then free the slot) if not
     for (var i2 = 0; i2 < list.length; i2++) {
       var L2 = list[i2], fd = fades[L2.key];
@@ -694,7 +703,7 @@
     // muzzle flashes may evict the dimmest fading-out light
     for (var j2 = 0; j2 < fresh.length; j2++) {
       var L3 = fresh[j2], fv = fades[L3.key] === undefined || L3.noFade ? 1 : Math.min(1, step);
-      if (out.length >= MAX_LIGHTS) {
+      if (out.length >= E.maxLights) {
         if (!L3.noFade) { fades[L3.key] = 0; continue; }
         var ev = -1, evf = 2;
         for (var q2 = 0; q2 < out.length; q2++) if (!want[out[q2].key] && fades[out[q2].key] < evf) { evf = fades[out[q2].key]; ev = q2; }
@@ -771,8 +780,8 @@
       var flip = !!e.flip !== fr.mirror;
       var u0, u1, v0, v1, flag, pg = 0;
       if (reg) {
-        u0 = (reg.x + 0.01) / spr.w; u1 = (reg.x + reg.w - 0.01) / spr.w;
-        v0 = (reg.y + 0.01) / spr.h; v1 = (reg.y + reg.h - 0.01) / spr.h;
+        u0 = (reg.x + 0.01) / spr.rw; u1 = (reg.x + reg.w - 0.01) / spr.rw;
+        v0 = (reg.y + 0.01) / spr.rh; v1 = (reg.y + reg.h - 0.01) / spr.rh;
         pg = reg.page || 0;
         if (flip) { var t = u0; u0 = u1; u1 = t; }
         flag = (e.fullbright || (def && def.fullbright)) ? 1 : 0;
@@ -870,8 +879,8 @@
     var sc = vw.scale == null ? 1 : vw.scale, x0, y0, pw, ph, flag = 0, u0 = 0, u1 = 0, v0 = 0, v1 = 0, pg = 0;
     if (reg) {
       x0 = (reg.sx || 0) + (vw.dx || 0); y0 = (reg.sy || 0) + (vw.dy || 0); pw = reg.w * sc; ph = reg.h * sc;
-      u0 = (reg.x + 0.01) / view.w; u1 = (reg.x + reg.w - 0.01) / view.w;
-      v0 = (reg.y + 0.01) / view.h; v1 = (reg.y + reg.h - 0.01) / view.h; pg = reg.page || 0;
+      u0 = (reg.x + 0.01) / view.rw; u1 = (reg.x + reg.w - 0.01) / view.rw;
+      v0 = (reg.y + 0.01) / view.rh; v1 = (reg.y + reg.h - 0.01) / view.rh; pg = reg.page || 0;
     } else {
       if (!E._viewWarned) { E._viewWarned = true; console.warn('engine: no view-model frame ' + vw.key); }
       pw = ph = 192; x0 = 1280 - 192 - 96 + (vw.dx || 0); y0 = 720 - 192 + (vw.dy || 0); flag = 2;
@@ -946,7 +955,7 @@
         dropTarget(T.ms); T.ms = null; caps.msaa = 0; dropTarget(T.hdr); T.hdr = makeTarget(w, h, true, true);
       }
     }
-    var bw = Math.max(1, Math.round(w / 4)), bh = Math.max(1, Math.round(h / 4));
+    var bw = Math.max(1, Math.round(w / caps.bloomDiv)), bh = Math.max(1, Math.round(h / caps.bloomDiv));
     T.b0 = makeTarget(bw, bh, true, false); T.b1 = makeTarget(bw, bh, true, false);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     memStats();
@@ -954,7 +963,7 @@
   // GPU memory estimate (bytes) for atlases and render targets -> SD.engine.stats.mem (MB). Warns over MEM_WARN_MB.
   function memStats() {
     var px = 1 / (1024 * 1024), bpp = caps.float ? 8 : 4, w = fboW, h = fboH, s = caps.msaa || 1;
-    var targets = w * h * bpp + (caps.msaa ? w * h * (bpp + 4) * s : w * h * 4) + 2 * Math.round(w / 4) * Math.round(h / 4) * bpp;
+    var targets = w * h * bpp + (caps.msaa ? w * h * (bpp + 4) * s : w * h * 4) + 2 * Math.round(w / caps.bloomDiv) * Math.round(h / caps.bloomDiv) * bpp;
     var m = { textures: texMem.textures * px, sprites: texMem.sprites * px, view: texMem.view * px, targets: targets * px };
     m.atlases = m.textures + m.sprites + m.view; m.total = m.atlases + m.targets;
     for (var k in m) m[k] = Math.round(m[k] * 10) / 10;
@@ -1112,7 +1121,7 @@
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, T.b0.tex);
     gl.uniform1i(PU.uImg, 0); gl.uniform1i(PU.uBloom, 1);
     gl.uniform1f(PU.uExp, expo); gl.uniform1f(PU.uInScale, inScale); gl.uniform1f(PU.uBloomK, E.bloom);
-    gl.uniform3fv(PU.uBlack, BLACK); gl.uniform1f(PU.uVig, VIGNETTE);
+    gl.uniform3fv(PU.uBlack, BLACK); gl.uniform1f(PU.uVig, VIGNETTE); gl.uniform2f(PU.uLook, E.look[0], E.look[1]);
     var fa = 0, fc = [1, 1, 1];
     if (screenFlash) {
       var age = cam.t - screenFlash.t0;
@@ -1173,6 +1182,10 @@
     buildTextureArray(Tx, r[0], r[1], r[7]);
     spr = buildPages(r[2], r[3], r[8], true);
     view = r[4].length && r[4].some(Boolean) ? buildPages(r[4], r[5], r[9], false) : null;
+    // Region coordinates are in the pixels of a `ref: [w, h]` page (the PC pack's page size) when the pack says so (the
+    // mobile pack has half-size pages with the same regions); else in the pages' own pixels.
+    function ref(P, info) { if (!P) return; var r = info && info.ref; P.rw = r && r[0] || P.w; P.rh = r && r[1] || P.h; }
+    ref(spr, Sp); ref(view, Vw);
     texMem.sprites = spr.bytes; texMem.view = view ? view.bytes : 0;
     E.stats.atlas = { spritePages: spr.pages, spriteNormals: spr.normals, texNormals: !!r[1], texRough: !!r[7], spriteRough: r[8].filter(Boolean).length,
       viewPages: view ? view.pages : 0, viewNormals: view ? view.normals : 0, texSize: Tx.size || 64, spritePage: [spr.w, spr.h] };
@@ -1195,7 +1208,12 @@
       caps.float = !!gl.getExtension('EXT_color_buffer_float');
       caps.aniso = gl.getExtension('EXT_texture_filter_anisotropic');
       if (caps.aniso) caps.maxAniso = Math.min(8, gl.getParameter(caps.aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT) || 1);
-      caps.msaa = E.noMsaa ? 0 : Math.min(4, gl.getParameter(gl.MAX_SAMPLES) || 0);
+      // the mobile app (lite tier, C10) trades MSAA, bloom resolution and the light cap for speed; never on PC
+      var lite = SD.device && SD.device.tier === 'lite';
+      E.tier = lite ? 'lite' : 'high';
+      E.maxLights = lite ? 16 : MAX_LIGHTS;
+      caps.bloomDiv = lite ? 8 : 4;
+      caps.msaa = E.noMsaa || lite ? 0 : Math.min(4, gl.getParameter(gl.MAX_SAMPLES) || 0);
       if (caps.msaa < 2) caps.msaa = 0;
       E.caps = caps;
       prog = compile(VS, FS);
@@ -1205,7 +1223,7 @@
       gl.uniform1i(U.uTex, 0); gl.uniform1i(U.uSpr, 1); gl.uniform1i(U.uMask, 2); gl.uniform1i(U.uFlags, 3); gl.uniform1i(U.uTexN, 4); gl.uniform1i(U.uSprN, 5);
       gl.uniform1i(U.uTexR, 6); gl.uniform1i(U.uSprR, 7);
       post = compile(PVS, PFS);
-      ['uImg', 'uBloom', 'uFlash', 'uExp', 'uInScale', 'uBloomK', 'uBlack', 'uVig'].forEach(function (n) { PU[n] = gl.getUniformLocation(post, n); });
+      ['uImg', 'uBloom', 'uFlash', 'uExp', 'uInScale', 'uBloomK', 'uBlack', 'uVig', 'uLook'].forEach(function (n) { PU[n] = gl.getUniformLocation(post, n); });
       bright = compile(PVS, BFS);
       ['uImg', 'uTexel', 'uExp', 'uInScale', 'uT'].forEach(function (n) { BU[n] = gl.getUniformLocation(bright, n); });
       blur = compile(PVS, LFS);
