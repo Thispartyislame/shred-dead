@@ -217,7 +217,7 @@ bathroom stall, above the stage on the lighting rig).
 - **Steve's own models:** any `art/blender/<name>.blend` with an armature whose actions are named after the C6 anims
   (`idle walk attack pain death`, `play`, `hide`), origin at the feet, renders with the same script; it replaces the
   procedural one (MPFB2 humans + Mixamo animations recommended; see `blender/README.md`).
-- Density (default, tune to the memory budget): characters 160 px per unit, props 128, pickups/fx 128; textures
+- Density (default, tune to the memory budget): characters 136 px per unit (160 did not fit the PC budget), props 128, pickups/fx 128; textures
   256 px per unit (`textures.size` 256). Animation frames: idle 6-8, walk 8-12, attack 6-10, pain 3-4, death 10-16.
 - **Memory budget** (browser, integrated GPUs): all atlases resident for one level within ~384 MB of GPU memory
   (colour + normal + roughness), and `js/gen/assets.js` (or per-level packs) within ~60 MB on disk using WebP.
