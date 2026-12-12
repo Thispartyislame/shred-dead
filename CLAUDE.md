@@ -24,6 +24,11 @@ Goofy, loud and affectionate toward guitar culture. Enemies are monster parodies
 guitar-player types (see the roster in "Game design"). Jokes in names, pickups and death
 animations; no real gore.
 
+### Music direction (Steve, 2026-12-11)
+All music is heavy and metal: down-tuned, distorted rhythm guitars, double-kick drums, and **brutal breakdowns**
+(half-time, palm-muted chugs with big gaps, cymbal chokes) at the big moments: wave starts, boss phases, full hype.
+Still synthesized and original; player shots still land in key with what the band is playing.
+
 ## Stack and hard rules
 - Plain classic scripts, global namespace `SD`, **no modules, no bundler, no framework, no CDN**.
   `index.html` must run by double-clicking it (`file://`).

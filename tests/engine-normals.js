@@ -51,21 +51,46 @@ function art2(mode) {
   put('nright/idle_0_0', 0, 40, 32, 64, '#e0e0e0', RIGHT);
   for (let a = 0; a <= 4; a++) put('dude/idle_' + a + '_0', 0, 80 + a * 34, 32, 64, '#e0e0e0', LEFT);
   put('green_p1/idle_0_0', 1, 100, 32, 64, '#20e040', null);
+  // 'ball': a 48x64 pillow with hemisphere normals (page 0) and the same albedo without normals (page 1)
+  function pillow(g, ng, x0, col) {
+    const cd = g.getImageData(x0, 64, 48, 64), nd = ng && ng.getImageData(x0, 64, 48, 64);
+    const rgb = [parseInt(col.slice(1, 3), 16), parseInt(col.slice(3, 5), 16), parseInt(col.slice(5, 7), 16)];
+    for (let y = 0; y < 64; y++) for (let x = 0; x < 48; x++) {
+      const u = (x + 0.5) / 24 - 1, v = (y + 0.5) / 32 - 1, r2 = u * u + v * v, i = (y * 48 + x) * 4;
+      if (r2 > 1) continue;
+      cd.data[i] = rgb[0]; cd.data[i + 1] = rgb[1]; cd.data[i + 2] = rgb[2]; cd.data[i + 3] = 255;
+      if (nd) { nd.data[i] = (u * 0.5 + 0.5) * 255; nd.data[i + 1] = (-v * 0.5 + 0.5) * 255; nd.data[i + 2] = (Math.sqrt(1 - r2) * 0.5 + 0.5) * 255; nd.data[i + 3] = 255; }
+    }
+    g.putImageData(cd, x0, 64); if (nd) ng.putImageData(nd, x0, 64);
+  }
+  pillow(g0, ng0, 200, '#b05a8c'); regions['ball/idle_0_0'] = { page: 0, x: 200, y: 64, w: 48, h: 64 };
+  pillow(g1, null, 150, '#b05a8c'); regions['ballflat/idle_0_0'] = { page: 1, x: 150, y: 64, w: 48, h: 64 };
   SD.SPRITES = SD.SPRITES || {};
   const one = { idle: { frames: 1, fps: 1, loop: true } };
   SD.SPRITES.nleft = { size: [32, 64], scale: 1 / 64, angles: 1, anims: one };
   SD.SPRITES.nright = { size: [32, 64], scale: 1 / 64, angles: 1, anims: one };
   SD.SPRITES.green_p1 = { size: [32, 64], scale: 1 / 64, angles: 1, anims: one };
   SD.SPRITES.dude = { size: [32, 64], scale: 1 / 64, angles: 8, anims: one };
+  SD.SPRITES.ball = { size: [48, 64], scale: 1 / 64, angles: 1, anims: one };
+  SD.SPRITES.ballflat = { size: [48, 64], scale: 1 / 64, angles: 1, anims: one };
   // view atlas: one frame 160x100, left half normals face left, right half face right; shown at the bottom right
   const [vp, vg] = mk(256, 128), [vn, vng] = mk(256, 128);
   vg.fillStyle = '#d0d0d0'; vg.fillRect(0, 0, 160, 100);
   vng.fillStyle = LEFT; vng.fillRect(0, 0, 80, 100); vng.fillStyle = RIGHT; vng.fillRect(80, 0, 80, 100);
+  { // 'red/idle_0': a saturated red 96x96 dome at (160,0) for the saturation check
+    const cd = vg.getImageData(160, 0, 96, 96), nd = vng.getImageData(160, 0, 96, 96);
+    for (let y = 0; y < 96; y++) for (let x = 0; x < 96; x++) {
+      const u = (x + 0.5) / 48 - 1, v = (y + 0.5) / 48 - 1, r2 = Math.min(1, u * u + v * v), i = (y * 96 + x) * 4;
+      cd.data[i] = 200; cd.data[i + 1] = 36; cd.data[i + 2] = 40; cd.data[i + 3] = 255;
+      nd.data[i] = (u * 0.5 + 0.5) * 255; nd.data[i + 1] = (-v * 0.5 + 0.5) * 255; nd.data[i + 2] = (Math.sqrt(1 - r2) * 0.5 + 0.5) * 255; nd.data[i + 3] = 255;
+    }
+    vg.putImageData(cd, 160, 0); vng.putImageData(nd, 160, 0);
+  }
   const full = mode === 'full';
   return {
     textures: { size: 64, names, image: tc.toDataURL(), normals: full ? tn.toDataURL() : null },
     sprites: { pages: [p0.toDataURL(), p1.toDataURL()], normals: full ? [n0.toDataURL(), null] : [null, null], regions },
-    view: { pages: [vp.toDataURL()], normals: [full ? vn.toDataURL() : null], regions: { 'old_faithful/idle_0': { page: 0, x: 0, y: 0, w: 160, h: 100, sx: 440, sy: 260 } } },
+    view: { pages: [vp.toDataURL()], normals: [full ? vn.toDataURL() : null], regions: { 'old_faithful/idle_0': { page: 0, x: 0, y: 0, w: 160, h: 100, sx: 440, sy: 260 }, 'red/idle_0': { page: 0, x: 160, y: 0, w: 96, h: 96, sx: 400, sy: 250 } } },
     hud: { image: '', regions: {} }, sounds: {}
   };
 }
@@ -144,6 +169,25 @@ module.exports = async function () {
     check(Math.abs(spr.flatL - spr.flatR) < 3, 'a null normal page should be flat (symmetric): ' + JSON.stringify(spr));
     check(spr.nrightL > 20, 'the side away from the light should not be pitch black: ' + JSON.stringify(spr));
 
+    // ---- normal-mapped sprites are as bright on average as the same art lit flat (build-1 term), with visible shape
+    const bal = await P.evaluate(() => {
+      SD.debug.teleport(5.5, 6.5, -Math.PI / 2, 0);
+      const box = () => T.mean(296, 140, 344, 205), out = {};
+      const lights = { left: [4.3, 4.7, 0.6], right: [6.7, 4.7, 0.6], front: [5.5, 5.8, 1.0], above: [5.5, 4.4, 1.9], behind: [5.6, 3.3, 0.8] };
+      for (const [k, L] of Object.entries(lights)) {
+        T.light(L[0], L[1], L[2], [1, 1, 1], 4, 1.0);
+        T.ent('ball', 5.5, 4.5); const n = T.lum(box()), lh = T.lum(T.mean(300, 150, 318, 195)), rh = T.lum(T.mean(322, 150, 340, 195));
+        T.ent('ballflat', 5.5, 4.5); const f = T.lum(box());
+        out[k] = { n: +n.toFixed(1), f: +f.toFixed(1), ratio: +(n / f).toFixed(3), lh: Math.round(lh), rh: Math.round(rh) };
+      }
+      T.light(4.3, 4.7, 0.6, [1, 1, 1], 4, 1.0); T.ent('ball', 5.5, 4.5);
+      return out;
+    });
+    await H.saveShot(P, 'b2-ball-left-light');
+    console.log('  engine-normals normal vs flat sprite brightness: ' + JSON.stringify(bal));
+    for (const k in bal) check(bal[k].ratio > 0.9 && bal[k].ratio < 1.1, 'normal-mapped sprite mean brightness should be within 10% of flat (' + k + '): ' + JSON.stringify(bal[k]));
+    check(bal.left.lh > bal.left.rh * 1.25 && bal.right.rh > bal.right.lh * 1.25, 'pillow should show its shape under side light: ' + JSON.stringify(bal));
+
     // ---- walls: tangent-space normals (north wall 'tiltu' leans toward +u = the viewer's right = east)
     const wall = await P.evaluate(() => {
       SD.world.entities.length = 0;
@@ -213,6 +257,27 @@ module.exports = async function () {
     check(vm.missing > 2000, 'a missing view frame should draw a magenta box: ' + vm.missing);
     check(vm.rs2w === 1280 && Math.abs(vm.rs2 - vm.full) < 12, 'view model should keep its place at resScale 2: ' + JSON.stringify(vm));
     check(vm.calls <= 6, 'draw calls ' + vm.calls);
+
+    // ---- the view model keeps its colours under a strong nearby light (no wash-out to white)
+    const sat = await P.evaluate(() => {
+      SD.view.weapon = { key: 'red/idle_0', dx: 0, dy: 0, scale: 1, alpha: 1 };
+      SD.debug.teleport(5.5, 5.5, -Math.PI / 2, 0);
+      const out = {};
+      for (const [k, it] of [['normal', 1.2], ['strong', 3.0]]) {
+        T.light(5.5, 5.0, 1.3, [1, 1, 1], 4, it);
+        const im = T.px(), s = im.w / 640; let n = 0, sv = 0, clip = 0, r = 0;
+        for (let y = 262; y < 338; y++) for (let x = 412; x < 484; x++) {
+          const i = ((im.h - 1 - Math.round(y * s)) * im.w + Math.round(x * s)) * 4, R = im.d[i], G = im.d[i + 1], B = im.d[i + 2];
+          const mx = Math.max(R, G, B), mn = Math.min(R, G, B); sv += mx ? (mx - mn) / mx : 0; n++; r += R; if (mn > 200) clip++;
+        }
+        out[k] = { sat: +(sv / n).toFixed(3), clip: +(clip / n).toFixed(3), r: Math.round(r / n) };
+      }
+      SD.view.weapon = { key: 'old_faithful/idle_0', dx: 0, dy: 0, scale: 1, alpha: 1 };
+      return out;
+    });
+    await H.saveShot(P, 'b2-view-saturation');
+    console.log('  engine-normals view saturation (albedo 0.82): ' + JSON.stringify(sat));
+    check(sat.normal.sat > 0.65 && sat.strong.sat > 0.55 && sat.strong.clip === 0 && sat.normal.r > 120, 'view model washed out: ' + JSON.stringify(sat));
 
     // ---- perf with normal maps: 32 lights + 30 normal-mapped sprites + the view model
     const perf = await P.evaluate(() => {
