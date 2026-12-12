@@ -21,7 +21,7 @@
   // on average as the same sprite lit flat, while pixels facing a light get brighter and pixels facing away get
   // darker. Sprites without normals (null page) get exactly the flat term. A rim term (RIM_K) from lights behind or
   // beside a sprite lights its silhouette edge (art bible value rule: characters read against the floor).
-  var SPR_BASE = 0.9, SPR_SHAPE = 0.55, SPR_MIN = 0.2, RIM_K = 0.0;
+  var SPR_BASE = 0.9, SPR_SHAPE = 0.55, SPR_MIN = 0.2, RIM_K = 0.35;
   var SPR_NAVG = [0, 0.03, 0.72];   // average camera-space normal of the packed Blender sprites (measured)
   var VIEW_NAVG = [0, 0.3, 0.7];    // view models are seen from above: their normals lean up
   var VIEW_FILL = 0.1;    // view-model fill light added to the room's ambient
@@ -152,12 +152,14 @@
     '        add = uLCol[i].rgb * (at*at*(3.0-2.0*at)) * fac;',
     '      }',
     '      lit += add * lam;',
-    '      if (rimW > 0.0) lit += add * ' + f3(RIM_K) + ' * rimW * clamp(0.35 - dot(Ld, V), 0.0, 1.0);',
+    // rim: only edges that turn toward a light behind or beside the sprite (a back light, not an outline)
+    '      if (rimW > 0.0) lit += add * ' + f3(RIM_K) + ' * rimW * max(nl, 0.0) * clamp(0.35 - dot(Ld, V), 0.0, 1.0);',
     '      if (nl > 0.0) {',
     '        vec3 H = normalize(Ld + V); float NH = max(dot(N, H), 0.0), LH = max(dot(Ld, H), 0.0);',
     '        float dd = NH*NH*(a2-1.0)+1.0; float D = a2/(PI*dd*dd);',
     '        float F = 0.04 + 0.96*pow(1.0-LH, 5.0);',
-    '        spec += add * min(nl * D * F * 0.25/max(LH*LH, 0.05) * PI, 8.0);',
+    // billboards have no real silhouette depth: fade their specular out toward grazing normals (else a bright ring)
+    '        spec += add * min(nl * D * F * 0.25/max(LH*LH, 0.05) * PI, 8.0) * (sprite ? smoothstep(0.15, 0.55, NV) : 1.0);',
     '      }',
     '    }',
     '    lit = min(lit, vec3(uMode==3 ? ' + f3(VIEW_MAX) + ' : 3.0));',

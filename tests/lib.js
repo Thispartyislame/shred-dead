@@ -30,8 +30,11 @@ async function open(opts = {}) {
   page.on('pageerror', e => errors.push(String(e)));
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
   let query = opts.query == null ? 'test=1' : opts.query;
-  if (opts.mobile && !/tier=/.test(query)) query += (query ? '&' : '') + 'tier=lite&touch=1';
-  await page.goto('file://' + path.join(ROOT, 'index.html') + (query ? '?' + query : ''));
+  // The mobile app is its own entry page (C10); fall back to index.html with overrides until it exists.
+  const fs2 = require('fs');
+  const page_ = opts.page || (opts.mobile && fs2.existsSync(path.join(ROOT, 'mobile.html')) ? 'mobile.html' : 'index.html');
+  if (opts.mobile && page_ === 'index.html' && !/tier=/.test(query)) query += (query ? '&' : '') + 'tier=lite&touch=1';
+  await page.goto('file://' + path.join(ROOT, page_) + (query ? '?' + query : ''));
   await page.waitForFunction(() => window.SD && window.SD.ready, null, { timeout: opts.timeout || 30000 });
   return { browser, page, errors, close: () => browser.close() };
 }
