@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Shred Dead (mobile)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0d0b0a">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="screen-orientation" content="landscape">
+<link rel="stylesheet" href="css/game.css">
+</head>
+<body class="touch mobile">
+<canvas id="view" width="640" height="360"></canvas>
+<canvas id="hud" width="1280" height="720"></canvas>
+<div id="ui"></div>
+<script>
+// Mobile app (C10): lite tier, touch. Its own asset pack (js/gen/assets-lite.js). ?tier=high from the Graphics option.
+window.SD = window.SD || {};
+(function (q) {
+  var tier = /[?&]tier=(lite|high)/.exec(q);
+  SD.device = { touch: true, mobile: true, tier: tier ? tier[1] : 'lite' };
+})(location.search);
+</script>
+<script src="js/core.js"></script>
+<script src="js/gen/assets-lite.js"></script>
+<script>
+// Until the packer writes the lite pack, fall back to the PC pack so the mobile app still runs.
+if (!(window.SD && SD.ASSETS)) document.write('<script src="js/gen/assets.js"><\/script>');
+</script>
+<script src="js/engine/_load.js"></script>
+<script src="js/world/_load.js"></script>
+<script src="js/game/_load.js"></script>
+<script src="js/audio/_load.js"></script>
+<script src="js/ui/_load.js"></script>
+</body>
+</html>

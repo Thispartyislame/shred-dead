@@ -43,6 +43,11 @@ animations; no real gore.
 All music is heavy and metal: down-tuned, distorted rhythm guitars, double-kick drums, and **brutal breakdowns**
 (half-time, palm-muted chugs with big gaps, cymbal chokes) at the big moments: wave starts, boss phases, full hype.
 Still synthesized and original; player shots still land in key with what the band is playing.
+Built (build 2): **Drop C** tuning for all guitar/bass parts (guitar C2 G2 C3 F3 A3 D4, bass C1 G1 C2 F2), every part
+humanly playable. `js/audio/songs.js` is the single source of truth for synth and tabs; `SD.audio.breakdown(bars)`,
+`SD.audio.swapSong(song, fadeSeconds)` (crossfade; `null` returns to the level song; for Djent Mode).
+**Tabs:** `node audio/export-tabs.js` writes `audio/tabs/<song>.txt` (ASCII guitar/bass/drums) and
+`audio/tabs/<song>.musicxml` (TAB staves, opens in MuseScore/Guitar Pro); a test fails if they're stale.
 
 ## Stack and hard rules
 - Plain classic scripts, global namespace `SD`, **no modules, no bundler, no framework, no CDN**.
@@ -305,7 +310,7 @@ Data shapes shared between areas. Change only through the orchestrator. "Owner" 
 - Input: `SD.input.down(action)`, `SD.input.pressed(action)` (went down since last tick), `SD.input.look`
   `{dx, dy}` (radians to apply this tick, sensitivity/invert applied). Actions: `forward back left right run jump use
   fire bash weapon1..weapon9 next prev quickswap pause`. Pointer lock on canvas click.
-- `SD.settings` `{sensitivity, invertY, fov (horizontal deg, default 90), resScale (1 = 1280x720 internal from build 2; options 0.5 to native), volume:{master,
+- `SD.settings` `{sensitivity, touchSensitivity, invertY, fov (horizontal deg, default 90), resScale (1 = 1280x720 internal from build 2; options 0.5 to native), volume:{master,
   music, sfx}, keys:{action:[codes]}}`, `SD.saveSettings()` (localStorage `shreddead.settings`, try/catch).
 - `SD.debug`: `seed(n)`, `step(ms)`, `teleport(x,y,angle,pitch?)`, `give(weaponId|'all')`, `god(on)`,
   `spawn(type,x,y,angle?)` → id, `hold({action:true,...})` (held actions for scripted runs, `{}` releases),

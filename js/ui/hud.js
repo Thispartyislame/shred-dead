@@ -536,7 +536,7 @@ SD.ui = SD.ui || {};
   // buttons: {id: true}}. The ui draws them (show-layer colours, pressed states) in 1280x720 reference pixels.
   // Pause is the ui's own DOM button (menus.js), so core's 'pause' entry is not drawn.
   var TCOL = { fire: PINK, bash: GOLD, jump: CYAN, use: CYAN, prev: PURPLE, next: PURPLE };
-  var TLABEL = { fire: 'SHRED', bash: 'BASH', jump: 'JUMP', use: 'USE', prev: '\u2039', next: '\u203A' };
+  var TLABEL = { fire: 'SHRED', bash: 'BASH', jump: 'JUMP', use: 'USE', prev: '<', next: '>' };
   function touchOn() { return !!(SD.device && SD.device.touch); }
   hud.touchOn = touchOn;
   function drawTouch(g) {
