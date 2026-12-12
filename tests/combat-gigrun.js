@@ -46,9 +46,11 @@ function botRun(api, maxSec) {
     return best && { e: best, d: bd };
   }
   // A free spot 1.5-4 units from (x,y) with a clear shot at e.
+  var spotTry = 0;
   function spotNear(e) {
+    spotTry++; // start somewhere else each time, so a blocked spot isn't picked again and again
     for (var r = 2; r <= 5; r += 0.5) for (var k = 0; k < 16; k++) {
-      var a = k * Math.PI / 8, tx = e.x + Math.cos(a) * r, ty = e.y + Math.sin(a) * r, c = SD.collide.cellAt(tx, ty);
+      var a = (k + spotTry * 5) * Math.PI / 8, tx = e.x + Math.cos(a) * r, ty = e.y + Math.sin(a) * r, c = SD.collide.cellAt(tx, ty);
       if (!c || SD.collide.hard(c) || !SD.collide.fits(tx, ty, c.fh, 0.25, 0.875)) continue;
       if (Math.abs(c.fh - e.z) > 0.6) continue;
       if (clearShot(tx, ty, c.fh + 0.52, e)) return [tx, ty];

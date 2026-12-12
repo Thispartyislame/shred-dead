@@ -22,9 +22,9 @@ SD.PLAYER_CFG = {
 
 // Hype meter and combos.
 SD.HYPE_CFG = {
-  kill: 8, smash: 15,          // base hype per kill
+  kill: 4, smash: 10,          // base hype per kill (about one Encore per level for a normal player)
   comboWindow: 3,              // seconds to chain the next kill
-  comboStep: 0.25, comboMax: 2,// each chained kill adds +25% hype, capped at x2
+  comboStep: 0.2, comboMax: 1.6,// each chained kill adds +20% hype, capped at x1.6
   max: 100,
   encoreTime: 8                // full hype auto-starts an Encore this long, then hype resets to 0
 };
@@ -74,24 +74,24 @@ SD.WEAPONS = {
 // Enemies. attack kinds: burst, melee, homing, charge, scream, flame, summon (see enemies.js).
 SD.ENEMIES = {
   shredder: {
-    name: 'Hair Metal Shredder', hp: 40, speed: 2.6, radius: 0.28, height: 0.95, mass: 1,
+    name: 'Hair Metal Shredder', hp: 45, speed: 2.6, radius: 0.28, height: 1.05, mass: 1, // sprite 1.13 incl. hair
     painChance: 0.6, painTime: 0.25, sight: 18, hear: 12, fov: 2.2, keepAway: 3.5,
     attacks: [{ kind: 'burst', min: 1.5, max: 11, windup: 0.45, shots: 3, gap: 0.1, projectile: 'enemy_arpeggio',
-      speed: 12, damage: 6, spread: 0.07, radius: 0.1, recover: 0.5, cooldown: [1.4, 2.4],
+      speed: 12, damage: 8, spread: 0.06, radius: 0.1, recover: 0.5, cooldown: [1.2, 2.0],
       light: { color: [1.0, 0.3, 0.8], radius: 1.5, intensity: 0.8 } }],
     deathFx: 'fx_hairspray'
   },
   grunge: {
-    name: 'Grunge Zombie', hp: 70, speed: 1.6, radius: 0.3, height: 0.95, mass: 1.3,
+    name: 'Grunge Zombie', hp: 80, speed: 1.6, radius: 0.3, height: 0.97, mass: 1.3,
     painChance: 0.4, painTime: 0.3, sight: 14, hear: 12, fov: 2.2, keepAway: 0,
     attacks: [
       { kind: 'scream', min: 0, max: 3.5, chance: 0.25, windup: 0.5, stun: 0.4, damage: 0, recover: 0.6, cooldown: [6, 8] },
-      { kind: 'melee', min: 0, max: 1.1, windup: 0.35, reach: 1.5, damage: 12, knockback: 3, recover: 0.5, cooldown: [0.8, 1.1] }
+      { kind: 'melee', min: 0, max: 1.1, windup: 0.35, reach: 1.5, damage: 14, knockback: 3, recover: 0.5, cooldown: [0.8, 1.1] }
     ],
     deathFx: 'fx_picks'
   },
   blues: {
-    name: 'Blues Ghoul', hp: 60, speed: 1.2, radius: 0.3, height: 0.95, mass: 1.2,
+    name: 'Blues Ghoul', hp: 65, speed: 1.2, radius: 0.3, height: 1.0, mass: 1.2,
     painChance: 0.5, painTime: 0.35, sight: 16, hear: 10, fov: 2.0, keepAway: 4,
     attacks: [{ kind: 'homing', min: 2, max: 12, windup: 0.6, projectile: 'enemy_bent_note', speed: 5, turn: 1.3,
       damage: 11, radius: 0.15, life: 4, recover: 0.6, cooldown: [2.8, 3.8],
@@ -99,7 +99,7 @@ SD.ENEMIES = {
     deathFx: 'fx_glitter'
   },
   windmill: {
-    name: 'Windmill Brute', hp: 90, speed: 2.0, radius: 0.34, height: 1.0, mass: 2,
+    name: 'Windmill Brute', hp: 90, speed: 2.0, radius: 0.34, height: 1.02, mass: 2,
     painChance: 0.3, painTime: 0.3, sight: 16, hear: 12, fov: 2.2, keepAway: 0,
     attacks: [
       { kind: 'melee', min: 0, max: 1.2, windup: 0.4, reach: 1.6, damage: 15, knockback: 7, recover: 0.6, cooldown: [1.0, 1.4] },
@@ -111,8 +111,8 @@ SD.ENEMIES = {
   lefty: {
     // A dodge-and-hit fight: each flame volley is a fan aimed at you with gaps (spacing * distance) wide enough to
     // sidestep into; one quick strafe after the wind-up dodges it. Phase 3 adds a second volley offset by half a gap.
-    name: 'The Burning Lefty', hp: 1100, speed: 2.0, radius: 0.45, height: 1.3, mass: 6, boss: true,
-    painChance: 0.3, painTime: 0.25, painCooldown: 5, sight: 30, hear: 30, fov: 6.3, keepAway: 4,
+    name: 'The Burning Lefty', hp: 1100, speed: 2.0, radius: 0.45, height: 1.62, mass: 6, boss: true,
+    painChance: 0.3, painTime: 0.25, painCooldown: 5, painNoInterrupt: true, sight: 30, hear: 30, fov: 6.3, keepAway: 4,
     // Arena leash: he only walks on cells connected to his spawn cell through open (non-door) cells with a ceiling at
     // least this high, i.e. the stage, dance floor and bar room of the gig, never the low backstage hall or side rooms.
     arena: { minCeil: 3 },
@@ -122,24 +122,25 @@ SD.ENEMIES = {
       { kind: 'summon', min: 0, max: 30, phase: 2, windup: 1.0, count: [2, 2], types: ['shredder', 'grunge'], maxAlive: 4,
         recover: 0.6, cooldown: [9, 11] },
       { kind: 'flame', min: 0, max: 30, windup: 0.8, count: 3, spacing: 0.5, waves: 1, gap: 0.6, projectile: 'enemy_flame',
-        speed: 6, damage: 15, radius: 0.18, life: 4, recover: 0.6, cooldown: [1.7, 2.2],
+        muzzle: 0.68, speed: 6, damage: 13, radius: 0.18, life: 4, recover: 0.6, cooldown: [1.7, 2.2], // muzzle: fraction of height
         light: { color: [1.0, 0.45, 0.1], radius: 2.5, intensity: 1.2 } }
     ],
     deathFx: 'fx_glitter'
   }
 };
 SD.ENEMY_CFG = {
-  maxAttackers: 3,     // attack tokens: at most this many non-boss enemies winding up/attacking at once
+  maxAttackers: 5,     // attack tokens: at most this many non-boss enemies winding up/attacking at once
   repath: 0.6,         // seconds between path searches when the player is out of sight
   losEvery: 0.2,       // seconds between sight checks per enemy
   separation: 1.0,     // push strength between overlapping enemies
   friction: 14,        // knockback decay (units/s^2)
   deathFxCount: 10,
-  painCooldown: 0.8    // min seconds between pain flinches (per enemy, unless the enemy sets its own)
+  painCooldown: 0.8,   // min seconds between pain flinches (per enemy, unless the enemy sets its own)
+  attackKey: 0.6       // the 'attack' anim is stretched over the wind-up so this fraction of it lands on the release
 };
 // Waves: spawn groups of one wave start one after another (not all at once), and at most maxAlive wave enemies
 // are on the floor at a time (the rest wait at the doors).
-SD.WAVE_CFG = { groupStagger: 3, maxAlive: 7 };
+SD.WAVE_CFG = { groupStagger: 2, maxAlive: 12 };
 
 // Pickups (C6 amounts).
 SD.PICKUPS = {

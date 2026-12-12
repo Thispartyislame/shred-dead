@@ -135,6 +135,10 @@ var SD = window.SD || {};
       e.radius = e.r0 + (e.endRadius - e.r0) * k;
       e.scale = e.radius / e.r0;
     }
+    if (e.levelZ != null && e.vz < 0 && e.zc + e.vz * dt <= e.levelZ) { // levels out (boss flames skim at waist height)
+      var sp3 = Math.sqrt(e.vx * e.vx + e.vy * e.vy + e.vz * e.vz), sp2 = Math.sqrt(e.vx * e.vx + e.vy * e.vy) || 1;
+      e.vx *= sp3 / sp2; e.vy *= sp3 / sp2; e.vz = 0; e.zc = e.levelZ; e.z = e.zc - e.hh;
+    }
     var dx = e.vx * dt, dy = e.vy * dt, dz = e.vz * dt, len = Math.sqrt(dx * dx + dy * dy + dz * dz);
     // terrain
     var wallT = 1, wallHit = null;
@@ -157,7 +161,9 @@ var SD = window.SD || {};
       var s = segT(e.x, e.y, e.x + dx, e.y + dy, t.x, t.y);
       if (s > wallT) continue;
       var hx = e.x + dx * s, hy = e.y + dy * s, hz = e.zc + dz * s;
-      var ddx = t.x - hx, ddy = t.y - hy, rr = e.radius + t.radius;
+      // props and the band stop only the core of a shot: a widening bass wave rolls past an amp at its edge
+      var pr = t.solid && t.kind !== 'enemy' ? Math.min(e.radius, e.r0 || e.radius) : e.radius;
+      var ddx = t.x - hx, ddy = t.y - hy, rr = pr + t.radius;
       if (ddx * ddx + ddy * ddy > rr * rr) continue;
       if (hz < t.z - e.radius || hz > t.z + t.height + e.radius) continue;
       hits.push({ t: t, s: s, x: hx, y: hy, z: hz });

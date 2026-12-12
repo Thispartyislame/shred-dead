@@ -69,6 +69,7 @@ var SD = window.SD || {};
   G.enemyHurt = function (e, d) {
     if (d.boss) G.bossPhaseCheck(e, d);
     if (e.state === 'charge' || e.painCd > 0 || SD.rand() >= d.painChance) return;
+    if (d.painNoInterrupt && (e.state === 'windup' || e.state === 'burst')) return; // the boss finishes his attacks
     e.painCd = d.painCooldown != null ? d.painCooldown : SD.ENEMY_CFG.painCooldown; // no stun-lock by rapid fire
     G.releaseToken(e);
     e.state = 'pain'; e.stateT = d.painTime; e.pending = null;
@@ -129,6 +130,7 @@ var SD = window.SD || {};
         e.angle = e.atk.kind === 'charge' ? e.angle + G.clamp(G.angDiff(e.angle, toP), -6 * dt, 6 * dt) : toP;
         G.setAnim(e, 'attack');
         e.stateT -= dt;
+        G.windupAnim(e, 1 - Math.max(0, e.stateT) / e.atk.windup);
         if (e.stateT <= 0) G.strike(e, d, dist, toP);
         break;
       case 'burst':
@@ -136,6 +138,7 @@ var SD = window.SD || {};
         e.stateT -= dt;
         if (e.stateT <= 0) {
           G.fireAttack(e, d, e.atk, toP);
+          G.setAnim(e, 'attack'); G.windupAnim(e, 1); // each shot/volley shows the release frame
           e.shotsLeft--;
           if (e.shotsLeft > 0) e.stateT = e.atk.gap; else G.recover(e);
           if (e.shotsLeft > 0 && e.atk.kind === 'flame') G.emit('enemy_windup', { id: e.id, type: e.type, x: e.x, y: e.y, z: e.z + e.height * 0.6, attack: 'flame' });
@@ -260,6 +263,15 @@ var SD = window.SD || {};
 
   G.recover = function (e) { e.state = 'recover'; e.stateT = e.atk.recover; };
 
+  // Map wind-up progress k (0..1) onto the 'attack' anim so its key frame (ENEMY_CFG.attackKey of the anim) lands
+  // exactly on the release; after the release the anim plays on at its own fps.
+  G.windupAnim = function (e, k) {
+    var sp = SD.SPRITES && SD.SPRITES[e.sprite], an = sp && sp.anims && sp.anims.attack;
+    if (!an || !an.fps) return;
+    var dur = an.frames / an.fps, key = SD.ENEMIES[e.type].attackKey || SD.ENEMY_CFG.attackKey;
+    e.animT = Math.min(dur * key, Math.max(0, k) * dur * key);
+  };
+
   G.strike = function (e, d, dist, toP) {
     var a = e.atk, p = SD.world.player;
     G.emit('enemy_attack', { id: e.id, type: e.type, x: e.x, y: e.y, z: e.z + e.height * 0.6, attack: a.kind });
@@ -297,9 +309,10 @@ var SD = window.SD || {};
 
   // Ranged shots: burst (single aimed bolt with spread), homing (one slow note), flame (fan).
   G.fireAttack = function (e, d, a, toP) {
-    var p = SD.world.player, z = e.z + e.height * 0.6;
+    var p = SD.world.player, z = e.z + e.height * (a.muzzle || 0.6);
     var tz = p.z + 0.45, dist = Math.max(0.1, Math.hypot(p.x - e.x, p.y - e.y));
-    var pitch = Math.atan2(tz - z, dist);
+    var pitch = Math.atan2(tz - z, dist), levelZ = null;
+    if (a.muzzle && a.kind === 'flame') levelZ = tz; // straight down to your waist where you stand, then level (no undershoot)
     var dirs = [];
     if (a.kind === 'flame') {
       // fan aimed at the player with `spacing` rad gaps; later volleys of a burst are offset by half a gap
@@ -309,14 +322,16 @@ var SD = window.SD || {};
     } else dirs.push(toP + (SD.rand() - 0.5) * 2 * (a.spread || 0));
     dirs.forEach(function (ang) {
       var cp = Math.cos(pitch);
-      G.spawnProjectile(a, e.x + Math.cos(ang) * e.radius, e.y + Math.sin(ang) * e.radius, z,
+      var pr = G.spawnProjectile(a, e.x + Math.cos(ang) * e.radius, e.y + Math.sin(ang) * e.radius, z,
         Math.cos(ang) * cp, Math.sin(ang) * cp, Math.sin(pitch), { fromPlayer: false, owner: e.id });
+      if (levelZ != null) pr.levelZ = levelZ;
     });
   };
 
   G.chargeTick = function (e, d, dt) {
     var a = e.atk, p = SD.world.player;
-    G.setAnim(e, 'attack');
+    G.setAnim(e, 'walk');                               // sprinting: the walk cycle sped up to the charge speed
+    e.animT += dt * (a.speed / d.speed - 1);
     e.stateT -= dt;
     var r = G.move(e, Math.cos(e.angle) * a.speed * dt, Math.sin(e.angle) * a.speed * dt);
     G.pushOutOfSolids(e);

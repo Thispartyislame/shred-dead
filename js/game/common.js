@@ -98,6 +98,12 @@ var SD = window.SD || {};
     p.powerups[type] = Math.max(p.powerups[type] || 0, time);
     if (on) G.emit('powerup', { type: type, on: true });
   };
+  // Switch every running power-up off (with its event) - used by start/restart/quit so nothing leaks into the next run.
+  G.endPowerups = function () {
+    var p = SD.world && SD.world.player;
+    if (!p || !p.powerups) return;
+    for (var k in p.powerups) if (p.powerups[k] > 0) { p.powerups[k] = 0; G.emit('powerup', { type: k, on: false }); }
+  };
   G.tickPowerups = function (p, dt) {
     for (var k in p.powerups) {
       if (!(p.powerups[k] > 0)) continue;
@@ -157,8 +163,9 @@ var SD = window.SD || {};
     }
     if (def.boss) {
       G.emit('shake', { amount: 1 });
-      // his roadies vanish in a puff of glitter when the boss goes down
+      // his roadies vanish in a puff of glitter when the boss goes down, and his flames in the air fizzle out
       SD.world.entities.forEach(function (o) {
+        if (o.kind === 'projectile' && o.owner === e.id && !o._remove) { G.fxBurst('fx_puff', o.x, o.y, o.zc || o.z, 2, 0.4); G.remove(o); }
         if (o.kind === 'enemy' && !o.dead && o.summoner === e.id) {
           o.dead = true; o.hp = 0; o.state = 'dead'; G.releaseToken && G.releaseToken(o);
           G.fxBurst('fx_glitter', o.x, o.y, o.z + o.height * 0.5, 8);

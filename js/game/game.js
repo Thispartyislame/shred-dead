@@ -14,6 +14,7 @@ var SD = window.SD || {};
       var level = SD.LEVELS && SD.LEVELS[levelId];
       if (!level) throw new Error('SD.game.start: unknown level ' + levelId);
       this.levelId = levelId;
+      G.endPowerups(); // a restart during an Encore must switch it off (audio/HUD listen for powerup off)
       var w = SD.engine.loadLevel(level);
       if (w) SD.world = w;
       var world = SD.world;
@@ -41,6 +42,7 @@ var SD = window.SD || {};
     // Quit to title: stop the simulation and drop the level (renderer, HUD and audio all treat SD.world == null
     // as "nothing loaded"). Stats of the last run stay readable. Pausing/unpausing is the UI's job.
     quit: function () {
+      G.endPowerups();
       this.state = 'title';
       G.tokens = {};
       G.flowReset();

@@ -88,17 +88,18 @@ const tests = {
     s.step(B.cooldown); back(); e.hp = 10; s.clear(); s.press('bash');
     check(e.dead && s.last('kill').smash === true, 'smash kill');
     check(s.SD.hitstops.includes(80), 'hitstop 80 ms');
-    near(s.p.hype, 15, 1e-9, 'smash hype');
+    near(s.p.hype, s.SD.HYPE_CFG.smash, 1e-9, 'smash hype');
     const behind = s.spawn('shredder', 2.4, 3.5); freeze(behind); s.step(0.6); s.press('bash');
-    check(behind.hp === 40 && s.last('bash').hit === false, 'nothing behind you gets bashed');
+    check(behind.hp === behind.maxHp && s.last('bash').hit === false, 'nothing behind you gets bashed');
   },
   'hype: kills +8, combos multiply, full hype starts Encore (invincible, double damage)'() {
     const s = make(), G = s.SD.G;
     const kill = () => { const e = s.spawn('shredder', 10.5, 2.5); G.damageEnemy(e, 999); };
-    kill(); near(s.p.hype, 8, 1e-9, 'first kill'); kill(); near(s.p.hype, 18, 1e-9, 'combo x1.25');
-    s.step(3.1); kill(); near(s.p.hype, 26, 1e-9, 'combo expired');
+    const HC = s.SD.HYPE_CFG, k1 = HC.kill, k2 = HC.kill * (1 + HC.comboStep);
+    kill(); near(s.p.hype, k1, 1e-9, 'first kill'); kill(); near(s.p.hype, k1 + k2, 1e-9, 'combo bonus');
+    s.step(HC.comboWindow + 0.1); kill(); near(s.p.hype, 2 * k1 + k2, 1e-9, 'combo expired');
     check(s.SD.game.stats.bestCombo === 2, 'best combo');
-    s.p.hype = 95; kill();
+    s.p.hype = s.SD.HYPE_CFG.max - s.SD.HYPE_CFG.kill; kill();
     check(s.count('hype_full') === 1 && s.p.hype === 0 && s.p.powerups.encore > 7, 'auto Encore at full hype');
     check(s.events.some(e => e.name === 'powerup' && e.data.type === 'encore' && e.data.on), 'powerup on');
     G.hurtPlayer(50); check(s.p.stamina === 100, 'invincible');
@@ -170,7 +171,8 @@ const tests = {
       s.step(1 / 60); p.stamina = 100;
       maxAtk = Math.max(maxAtk, ens.filter(e => ['windup', 'burst', 'recover'].includes(e.state)).length);
     }
-    check(maxAtk === 3, 'at most 3 attack at once (and they do attack), got ' + maxAtk);
+    const MA = s.SD.ENEMY_CFG.maxAttackers;
+    check(maxAtk === MA, 'at most ' + MA + ' attack at once (and they do attack), got ' + maxAtk);
     check(s.count('enemy_alert') === 6, 'all alerted');
     const wu = s.events.find(e => e.name === 'enemy_windup'), at = s.events.find(e => e.name === 'enemy_attack' && e.data.id === wu.data.id);
     check(at.t - wu.t >= 0.44, 'windup before attack ' + (at.t - wu.t));
@@ -273,8 +275,68 @@ const tests = {
       }
     }
     check(worst < 2.5, 'longest continuous attack state ' + worst.toFixed(2) + ' s');
-    check(maxTok <= 3, 'tokens <= 3, got ' + maxTok);
+    check(maxTok <= s.SD.ENEMY_CFG.maxAttackers, 'tokens <= maxAttackers, got ' + maxTok);
     check(s.count('enemy_attack') >= 10, 'they keep attacking: ' + s.count('enemy_attack'));
+  },
+  // Regression (build 2 review): restarting or quitting during an Encore left the crowd chanting into the next run.
+  'restart and quit switch running power-ups off (powerup on:false)'() {
+    const s = make();
+    s.SD.G.startPowerup('encore', 8); s.clear();
+    s.SD.game.restart();
+    check(s.events.some(e => e.name === 'powerup' && e.data.type === 'encore' && e.data.on === false), 'off on restart');
+    check(!(s.p.powerups.encore > 0), 'fresh run has no Encore');
+    s.SD.G.startPowerup('encore', 8); s.clear(); s.SD.game.quit();
+    check(s.events.some(e => e.name === 'powerup' && e.data.on === false), 'off on quit');
+  },
+  'attack anim is stretched over the wind-up: key frame on the release; windmill charge runs the walk cycle'() {
+    const s = make(), SD = s.SD;
+    SD.SPRITES = { shredder: { anims: { attack: { frames: 6, fps: 16 } } }, windmill: { anims: { attack: { frames: 6, fps: 16 }, walk: { frames: 8, fps: 16 } } } };
+    const e = s.spawn('shredder', 8.5, 3.5, Math.PI);
+    let atRelease = null, mid = null;
+    const dur = 6 / 16, key = SD.ENEMY_CFG.attackKey;
+    for (let i = 0; i < 600 && atRelease == null; i++) {
+      const was = e.state; s.step(1 / 60);
+      if (was === 'windup' && e.state === 'windup' && mid == null && e.stateT < e.atk.windup / 2 + 0.01 && e.stateT > e.atk.windup / 2 - 0.02) mid = e.animT;
+      if (was === 'windup' && e.state !== 'windup') atRelease = e.animT;
+    }
+    check(atRelease != null && Math.abs(atRelease - dur * key) < 0.02, 'key frame at release: animT ' + atRelease + ' vs ' + dur * key);
+    check(mid != null && Math.abs(mid - dur * key / 2) < 0.03, 'halfway through the wind-up = halfway to the key frame: ' + mid);
+    const w = s.spawn('windmill', 12.5, 3.5, Math.PI); w.cds = [9, 0]; s.SD.G.alertEnemy(w);
+    let seenCharge = false, t0 = 0;
+    for (let i = 0; i < 300 && !seenCharge; i++) { s.step(1 / 60); if (w.state === 'charge') { seenCharge = true; s.step(1 / 60); t0 = w.animT; } }
+    s.step(5 / 60);
+    check(seenCharge && w.anim === 'walk' && w.animT - t0 > 5 / 60 * 3, 'charge plays walk, sped up: ' + w.anim + ' ' + (w.animT - t0));
+  },
+  'boss flames leave the guitar (high) and skim at waist height'() {
+    const s = make(); s.SD.game.debug.god(true);
+    const b = s.spawn('lefty', 12.5, 3.5, Math.PI); s.SD.G.alertEnemy(b);
+    let f = null; for (let i = 0; i < 600 && !f; i++) { s.step(1 / 60); f = s.SD.world.entities.filter(e => e.type === 'enemy_flame').sort((a, c) => Math.abs(a.vy) - Math.abs(c.vy))[0]; }
+    check(f && f.zc > b.z + 0.9, 'flame starts at guitar height, z ' + (f && f.zc));
+    s.teleport(3.5, 1.6); // step out of its way so it flies on past where we stood
+    for (let i = 0; i < 150 && f.vz !== 0 && !f._remove; i++) s.step(1 / 60);
+    check(Math.abs(f.zc - (s.p.z + 0.45)) < 0.01 && f.vz === 0, 'then flies level at waist height: ' + f.zc);
+  },
+  'tuning tables are complete (no field lost to a stray comment)'() {
+    const s = make(), E = s.SD.ENEMIES, W = s.SD.WEAPONS, num = v => typeof v === 'number' && isFinite(v);
+    const rng = v => num(v) || (Array.isArray(v) && v.length === 2 && v.every(num));
+    for (const k in E) {
+      for (const f of ['hp', 'speed', 'radius', 'height', 'mass', 'painChance', 'painTime', 'sight', 'hear', 'fov']) check(num(E[k][f]), k + '.' + f + ' missing');
+      E[k].attacks.forEach((a, i) => { for (const f of ['min', 'max', 'windup', 'recover']) check(num(a[f]), k + '.attacks[' + i + '].' + f + ' missing'); check(rng(a.cooldown), k + '.attacks[' + i + '].cooldown missing'); });
+    }
+    for (const k in W) {
+      for (const f of ['slot', 'cost', 'cooldown']) check(num(W[k][f]), k + '.' + f);
+      for (const f of ['speed', 'damage', 'radius', 'life', 'knockback', 'spread', 'kick', 'intensity']) check(num(W[k].power[f]), k + '.power.' + f + ' missing');
+      for (const f of ['damage', 'range', 'arc', 'cooldown', 'knockback']) check(num(W[k].bash[f]), k + '.bash.' + f + ' missing');
+    }
+  },
+  // Regression (build 2 browser run): the boss stood behind the drum kit and every bass wave died on the kit's edge.
+  'a widening bass wave rolls past a prop at its edge; a prop dead ahead still stops it'() {
+    const s = make(); s.SD.game.debug.god(true); s.SD.game.debug.give('low_end'); s.step(0.4);
+    s.spawn('amp_stack', 6.5, 4.4); const e = s.spawn('windmill', 9.5, 3.5); freeze(e);
+    s.p.angle = 0; s.p.pitch = 0; s.press('fire'); s.step(1);
+    check(e.hp === e.maxHp - s.SD.WEAPONS.low_end.power.damage, 'wave passed the amp at its side, hp ' + e.hp);
+    s.spawn('amp_stack', 6.5, 3.5); s.step(1); s.press('fire'); s.step(1);
+    check(e.hp === e.maxHp - s.SD.WEAPONS.low_end.power.damage, 'amp dead ahead blocks it, hp ' + e.hp);
   },
   'deterministic: same inputs, same world'() {
     const run = () => {
