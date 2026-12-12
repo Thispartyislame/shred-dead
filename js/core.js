@@ -129,8 +129,41 @@ SD.saveSettings = function () {
     held.WheelUp = held.WheelDown = false;
     var sens = 0.0022 * (SD.settings.sensitivity || 1);
     input.look = { dx: lookAcc.dx * sens, dy: -lookAcc.dy * sens * (SD.settings.invertY ? -1 : 1) };
+    var aiming = lookAcc.dx !== 0 || lookAcc.dy !== 0;
     lookAcc.dx = lookAcc.dy = 0;
+    input.assist = null;
+    if (SD.device.touch) aimAssist(input.look, aiming || cur.fire);
   };
+
+  // Aim assist, touch only (C10: thumbs aim worse than a mouse; never on PC). While the player is aiming or firing and
+  // an enemy in line of sight sits within AIM.cone of the crosshair: look slows down near it (friction) and the view
+  // is pulled gently toward it (magnetism, capped per tick). Deterministic: it only reads world state.
+  input.AIM = { cone: 6 * Math.PI / 180, slowCone: 2.5 * Math.PI / 180, slow: 0.6, pull: 0.12, maxPull: 0.012 };
+  function wrapA(a) { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; }
+  function aimAssist(look, active) {
+    var w = SD.world, p = w && w.player, A = input.AIM;
+    if (!p || p.dead || !w.entities) return;
+    var ex = p.x, ey = p.y, ez = (p.z || 0) + (p.eye != null ? p.eye : 0.64), best = null, bestD = A.cone;
+    for (var i = 0; i < w.entities.length; i++) {
+      var e = w.entities[i];
+      if (e.kind !== 'enemy' || e.dead || e.hidden || (e.hp != null && e.hp <= 0)) continue;
+      var dx = e.x - ex, dy = e.y - ey, dist = Math.sqrt(dx * dx + dy * dy);
+      if (dist < 0.3 || dist > 20) continue;
+      var tz = (e.z || 0) + (e.height || 1) * 0.6;
+      var oy = wrapA(Math.atan2(dy, dx) - (p.angle || 0)), op = Math.atan2(tz - ez, dist) - (p.pitch || 0);
+      var d = Math.sqrt(oy * oy + op * op);
+      if (d >= bestD) continue;
+      if (SD.collide && SD.collide.los && !SD.collide.los(ex, ey, ez, e.x, e.y, tz)) continue;
+      best = { id: e.id, oy: oy, op: op, d: d }; bestD = d;
+    }
+    if (!best) return;
+    input.assist = best;
+    if (best.d < A.slowCone) { look.dx *= A.slow; look.dy *= A.slow; }
+    if (active) {
+      var cl = function (v) { return Math.max(-A.maxPull, Math.min(A.maxPull, v)); };
+      look.dx += cl(best.oy * A.pull); look.dy += cl(best.op * A.pull);
+    }
+  }
   input.setDebugHeld = function (o) { debugHeld = o || {}; };
   input.clear = function () { for (var k in held) held[k] = false; hit = {}; lookAcc.dx = lookAcc.dy = 0; touchHeld = {}; touchHit = {}; touches = {}; if (input.touchState) { input.touchState.stick = null; input.touchState.buttons = {}; } };
   var touches = {};
@@ -244,7 +277,8 @@ SD.saveSettings = function () {
         if (!active || !onGameSurface(t)) continue;   // menus and DOM buttons get their taps (ui)
         game = true;
         var B = buttonAt(p, b);
-        if (B) { touches[id] = { kind: 'button', b: B }; touchHeld[B.action] = true; touchHit[B.action] = true; input.touchState.buttons[B.id] = true; }
+        // fire and bash also aim: dragging a thumb that started on them turns the view (one thumb fires and aims)
+        if (B) { touches[id] = { kind: 'button', b: B, look: B.action === 'fire' || B.action === 'bash', px: p.px, py: p.py }; touchHeld[B.action] = true; touchHit[B.action] = true; input.touchState.buttons[B.id] = true; }
         else if (p.x < 0.5 && !input.touchState.stick) { touches[id] = { kind: 'stick' }; input.touchState.stick = { x0: p.x, y0: p.y, x: p.x, y: p.y, on: {} }; }
         else touches[id] = { kind: 'look', px: p.px, py: p.py };
       } else if (e.type === 'touchmove') {
@@ -254,7 +288,7 @@ SD.saveSettings = function () {
           if (len > R) { dx *= R / len; dy *= R / len; }
           st.x = st.x0 + dx / asp; st.y = st.y0 + dy;
           stickActions(st);
-        } else if (T.kind === 'look') {
+        } else if (T.kind === 'look' || (T.kind === 'button' && T.look)) {
           lookAcc.dx += (p.px - T.px) * input.TOUCH_LOOK; lookAcc.dy += (p.py - T.py) * input.TOUCH_LOOK;
           T.px = p.px; T.py = p.py;
         }

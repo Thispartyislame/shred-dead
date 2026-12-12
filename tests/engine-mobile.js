@@ -29,6 +29,17 @@ module.exports = async function () {
     check(r.atlas.viewPages > 0 && !r.atlas.viewMips && r.atlas.spriteMips, 'view pages without mips, sprites with: ' + JSON.stringify(r.atlas));
     console.log('  engine-mobile PC GPU memory (MB): ' + JSON.stringify(r.mem));
     check(r.mem.total < 384, 'PC pack over the 384 MB GPU budget: ' + JSON.stringify(r.mem));
+    // aim assist is touch-only: on PC an enemy just off the crosshair never pulls the view
+    const pa = await pc.page.evaluate(() => {
+      SD.debug.god(true); SD.debug.teleport(23.5, 24.5, -Math.PI / 2, 0);
+      SD.world.entities.filter(e => e.kind === 'enemy').forEach(e => { e.hidden = true; e.dead = true; });
+      const p = SD.world.player, a = p.angle + 3 * Math.PI / 180;
+      SD.debug.spawn('shredder', p.x + Math.cos(a) * 4, p.y + Math.sin(a) * 4, Math.PI / 2);
+      const a0 = p.angle; SD.debug.hold({ fire: true }); SD.debug.step(300); SD.debug.hold({});
+      let t = p.angle - a0; while (t > Math.PI) t -= 2 * Math.PI; while (t < -Math.PI) t += 2 * Math.PI;
+      return { turned: t, assist: SD.input.assist };
+    });
+    check(Math.abs(pa.turned) < 1e-9 && !pa.assist, 'aim assist must never act on PC: ' + JSON.stringify(pa));
     check(!pc.errors.length, 'PC page errors: ' + pc.errors.join(' | '));
   } finally { await pc.close(); }
 
@@ -96,10 +107,39 @@ module.exports = async function () {
       TT.ev('touchend', 3, B.x, B.y);
       SD.debug.step(17);
       SD.off('shot', fn);
-      return { shots, mojo: m0 - p.mojo, lit, turned: p.angle - a0, still: SD.input.down('fire') };
+      return { shots, mojo: m0 - p.mojo, lit, turned: p.angle - a0, still: SD.input.down('fire'), assist: !!SD.input.assist };
     });
     console.log('  engine-mobile fire: ' + JSON.stringify(fire));
-    check(fire.shots >= 1 && fire.mojo > 0 && fire.lit && Math.abs(fire.turned) < 1e-9 && !fire.still, 'fire button ' + JSON.stringify(fire));
+    check(fire.shots >= 1 && fire.mojo > 0 && fire.lit && (fire.assist || Math.abs(fire.turned) < 1e-9) && !fire.still, 'fire button ' + JSON.stringify(fire));
+    // one thumb fires and aims: a drag that starts on FIRE turns the view while it keeps firing
+    const fdrag = await P.evaluate(() => {
+      SD.world.entities.filter(e => e.kind === 'enemy').forEach(e => { e.hidden = true; e.dead = true; });
+      const p = SD.world.player, B = SD.input.touchButtons.find(b => b.id === 'fire'), a0 = p.angle;
+      let shots = 0; const fn = () => shots++; SD.on('shot', fn);
+      TT.ev('touchstart', 4, B.x, B.y); SD.debug.step(50);
+      TT.ev('touchmove', 4, B.x - 0.08, B.y); SD.debug.step(17);
+      const turned = p.angle - a0, firing = SD.input.down('fire');
+      SD.debug.step(250); TT.ev('touchend', 4, B.x - 0.08, B.y); SD.debug.step(17); SD.off('shot', fn);
+      return { turned, firing, shots };
+    });
+    console.log('  engine-mobile drag from FIRE: ' + JSON.stringify(fdrag));
+    check(fdrag.turned < -0.05 && fdrag.firing && fdrag.shots >= 1, 'dragging from FIRE should turn while firing: ' + JSON.stringify(fdrag));
+
+    // aim assist on touch: holding FIRE with an enemy 3 degrees off the crosshair pulls the view toward it
+    const assist = await P.evaluate(() => {
+      const p = SD.world.player; SD.debug.teleport(23.5, 24.5, -Math.PI / 2, 0);
+      const a = p.angle + 3 * Math.PI / 180;
+      const id = SD.debug.spawn('shredder', p.x + Math.cos(a) * 4, p.y + Math.sin(a) * 4, Math.PI / 2);
+      const e = SD.world.entities.find(x => x.id === id);
+      const off = () => { let d = Math.atan2(e.y - p.y, e.x - p.x) - p.angle; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return d; };
+      const o0 = off(), B = SD.input.touchButtons.find(b => b.id === 'fire');
+      TT.ev('touchstart', 5, B.x, B.y); SD.debug.step(300); TT.ev('touchend', 5, B.x, B.y); SD.debug.step(17);
+      const o1 = off(); e.hidden = true; e.dead = true;
+      return { before: o0, after: o1, target: SD.input.assist && SD.input.assist.id };
+    });
+    console.log('  engine-mobile aim assist: ' + JSON.stringify(assist));
+    check(Math.abs(assist.after) < Math.abs(assist.before) * 0.5, 'touch aim assist should pull toward the enemy: ' + JSON.stringify(assist));
+
     // touches on DOM UI (not the game canvas) are left alone: no action, not cancelled (so buttons get their click)
     const dom = await P.evaluate(() => {
       const el = document.createElement('button'); el.style.cssText = 'position:fixed;left:10px;top:10px;width:80px;height:40px;z-index:99'; document.body.appendChild(el);

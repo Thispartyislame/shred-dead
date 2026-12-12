@@ -191,6 +191,58 @@ module.exports = async function (opts) {
     for (const k in bal) check(bal[k].ratio > 0.9 && bal[k].ratio < 1.1, 'normal-mapped sprite mean brightness should be within 10% of flat (' + k + '): ' + JSON.stringify(bal[k]));
     check(bal.left.lh > bal.left.rh * 1.15 && bal.right.rh > bal.right.lh * 1.15, 'pillow should show its shape under side light: ' + JSON.stringify(bal));
 
+    // ---- characters (kind enemy/npc) carry a soft always-on rim + small lift; props are untouched
+    const rim = await P.evaluate(() => {
+      SD.debug.teleport(5.5, 6.5, -Math.PI / 2, 0);
+      T.light(5.5, 5.6, 1.4, [1, 0.9, 0.8], 3, 0.5);            // a dim room: dark floor behind the sprite
+      const box = () => T.lum(T.mean(258, 120, 382, 284)), edgeBox = () => T.lum(T.mean(262, 170, 278, 240));
+      T.ent('ball', 5.5, 4.5, 0, { kind: 'prop' }); const prop = box(), propEdge = edgeBox();
+      T.ent('ball', 5.5, 4.5, 0, { kind: 'enemy' }); const enemy = box(), enemyEdge = edgeBox();
+      T.ent('ball', 5.5, 4.5, 0, { kind: 'npc' }); const npc = box();
+      T.ent('ballflat', 5.5, 4.5, 0, { kind: 'prop' }); const flatProp = box();
+      return { prop, enemy, npc, propEdge, enemyEdge, flatProp };
+    });
+    await H.saveShot(P, 'b2-char-rim');
+    console.log('  engine-normals character rim: ' + JSON.stringify(rim, (k, v) => typeof v === 'number' ? +v.toFixed(1) : v));
+    check(rim.enemy > rim.prop * 1.05 && Math.abs(rim.npc - rim.enemy) < 1, 'enemies/npcs should be brighter than the same art as a prop: ' + JSON.stringify(rim));
+    check(rim.enemyEdge - rim.propEdge > (rim.enemy - rim.prop), 'the lift should be strongest at the silhouette edge (a rim): ' + JSON.stringify(rim));
+    check(Math.abs(rim.prop / rim.flatProp - 1) < 0.1, 'props keep the energy-balanced lighting: ' + JSON.stringify(rim));
+
+    // ---- specular anti-aliasing: a glossy floor with per-texel random normals seen in the distance flickers less
+    //      from frame to frame (camera sliding by a fraction of a texel) with spec AA on than off. Measured on the
+    //      walls and ceiling away from the floor's broad highlight, where the off-case shows isolated sparkles.
+    const saa = await P.evaluate(async (src) => {
+      const base = new Function('return (' + src + ')()')();
+      const n = base.textures.names.length, nc = document.createElement('canvas'), rc = document.createElement('canvas');
+      nc.width = rc.width = 64; nc.height = rc.height = 64 * n;
+      const ng = nc.getContext('2d'), id = ng.createImageData(64, 64 * n); let sd = 3;
+      const rnd = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+      for (let i = 0; i < id.data.length; i += 4) { id.data[i] = 128 + (rnd() - 0.5) * 200; id.data[i + 1] = 128 + (rnd() - 0.5) * 200; id.data[i + 2] = 255; id.data[i + 3] = 255; }
+      ng.putImageData(id, 0, 0);
+      const rg = rc.getContext('2d'); rg.fillStyle = 'rgb(30,30,30)'; rg.fillRect(0, 0, 64, 64 * n);
+      await SD.engine.loadAtlases(Object.assign({}, base, { textures: Object.assign({}, base.textures, { normals: nc.toDataURL(), rough: rc.toDataURL() }) }));
+      SD.world.entities.length = 0;
+      T.light(5.5, 1.6, 0.5, [1, 1, 1], 6, 2.0);
+      const run = (k) => {
+        SD.engine.specAA = k; let prev = null, sum = 0, cnt = 0, big = 0, mean = 0, mn = 0;
+        for (let f = 0; f < 6; f++) {
+          SD.debug.teleport(5.5 + f * 0.0037, 7.4, -Math.PI / 2, -0.12);
+          const im = T.px(), s = im.w / 640, cur = [];
+          for (let y = 20; y < 170; y += 2) for (let x = 0; x < 640; x += 2) { const i = ((im.h - 1 - Math.round(y * s)) * im.w + Math.round(x * s)) * 4; cur.push(im.d[i] + im.d[i + 1] + im.d[i + 2]); }
+          if (prev) for (let j = 0; j < cur.length; j++) { const dd = Math.abs(cur[j] - prev[j]) / 3; sum += dd; cnt++; if (dd > 25) big++; }
+          for (let j = 0; j < cur.length; j++) { mean += cur[j] / 3; mn++; }
+          prev = cur;
+        }
+        return { diff: +(sum / cnt).toFixed(2), sparkle: +(big / cnt).toFixed(4), mean: +(mean / mn).toFixed(1) };
+      };
+      const off = run(0), on = run(1);
+      SD.engine.specAA = 1;
+      await SD.engine.loadAtlases(base);
+      return { off, on };
+    }, art2.toString());
+    console.log('  engine-normals specular AA flicker (mean abs frame diff): ' + JSON.stringify(saa));
+    check(saa.on.sparkle < saa.off.sparkle * 0.8, 'specular anti-aliasing should reduce highlight flicker: ' + JSON.stringify(saa));
+
     // ---- walls: tangent-space normals (north wall 'tiltu' leans toward +u = the viewer's right = east)
     const wall = await P.evaluate(() => {
       SD.world.entities.length = 0;

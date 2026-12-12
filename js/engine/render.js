@@ -28,6 +28,9 @@
   var VIEW_NAVG = [0, 0.3, 0.7];    // view models are seen from above: their normals lean up
   var VIEW_FILL = 0.1;    // view-model fill light added to the room's ambient
   var VIEW_MAX = 1.6;     // view-model diffuse light cap: it sits right under the lights, keep its colours
+  // characters (kind enemy/npc): rim strength, a tiny constant so the rim shows even in near-black rooms, overall lift
+  var CHAR_RIM = 0.9, CHAR_RIM_FLOOR = 0.03, CHAR_LIFT = 1.08;
+  var SPEC_AA_MAX = 0.18;   // cap of the specular anti-aliasing roughness widening (alpha^2)
   var EMISSIVE = 2.5;     // fullbright sprites (bolts, neon) glow above 1.0 so they bloom
   var DEF_ROUGH = 0.8;    // roughness where no map is given (C6)
   // HDR post: exposure (level.exposure overrides), bloom (quarter res), AgX tone map, black floor ~#0d0b0a.
@@ -48,6 +51,7 @@
   var screenFlash = null, shakeState = null;
   E.ready = false;
   E.maxLights = MAX_LIGHTS;
+  E.specAA = 1;   // specular anti-aliasing strength (0 = off; tests compare)
   E.exposure = EXPOSURE;   // tunable at runtime (levels may set level.exposure as a multiplier)
   E.bloom = BLOOM_K;
   E.look = [1.3, 1.3];   // AgX look: [contrast power, saturation]
@@ -80,7 +84,7 @@
     'uniform sampler2DArray uSpr; uniform sampler2DArray uSprN; uniform sampler2DArray uSprR;',
     'uniform usampler2D uMask; uniform usampler2D uFlags;',
     'uniform int uMode; uniform int uNumLights; uniform float uAlpha; uniform int uA2C; uniform float uOutScale;',
-    'uniform vec3 uBR; uniform vec3 uBU; uniform vec3 uBF; uniform vec3 uNAvg;',
+    'uniform vec3 uBR; uniform vec3 uBU; uniform vec3 uBF; uniform vec3 uNAvg; uniform float uSpecAA;',
     'uniform vec4 uLPos[' + MAX_LIGHTS + ']; uniform vec4 uLCol[' + MAX_LIGHTS + ']; uniform vec4 uLExt[' + MAX_LIGHTS + '];',
     'uniform vec3 uCam; uniform vec3 uFogCol; uniform float uFogDen; uniform ivec2 uGrid;',
     'in vec3 vPos; in vec3 vUV; in vec3 vNrm; in vec4 vCol;',
@@ -91,7 +95,7 @@
     'vec3 lin(vec3 c){ return pow(max(c, vec3(0.0)), vec3(2.2)); }',
     'vec3 unpackN(vec2 t){ vec2 v = t*2.0-1.0; return vec3(v, sqrt(max(1.0 - dot(v, v), 0.0))); }',
     'void main(){',
-    '  vec4 tex; bool sprite = uMode==1 || uMode==3; vec3 N; vec3 NA = vec3(0.0); float rough = ' + f3(DEF_ROUGH) + '; bool shaped = false;',
+    '  vec4 tex; bool sprite = uMode==1 || uMode==3; vec3 N; vec3 NA = vec3(0.0); float rough = ' + f3(DEF_ROUGH) + '; bool shaped = false; bool chr = false;',
     '  if (vCol.a > 1.5) { tex = vec4(1.0,0.0,1.0,1.0); N = sprite ? uBF : vNrm; NA = N; }',
     '  else if (sprite) {',
     '    tex = texture(uSpr, vUV);',
@@ -99,7 +103,9 @@
     '    tex.rgb /= tex.a;',
     '    vec3 n = unpackN(texture(uSprN, vUV).xy); n.x *= sign(vNrm.z);',
     '    N = normalize(uBR*n.x + uBU*n.y + uBF*n.z);',
-    '    shaped = abs(vNrm.z) < 1.5;',
+    // |vNrm.z|: 1 = normal-mapped page, 2 = flat page; +2 = a character (enemy / npc)
+    '    float az = abs(vNrm.z); chr = az > 2.5; if (chr) az -= 2.0;',
+    '    shaped = az < 1.5;',
     '    vec3 na = shaped ? uNAvg : vec3(0.0,0.0,1.0);',
     '    NA = uBR*na.x + uBU*na.y + uBF*na.z;',
     '    rough = texture(uSprR, vUV).r;',
@@ -113,6 +119,10 @@
     '    rough = texture(uTexR, vUV).r;',
     '  }',
     '  vec3 alb = lin(tex.rgb);',
+    // specular anti-aliasing (Kaplanyan-Hoffman): widen the GGX lobe where the normal changes fast across a pixel
+    // (normal-map detail in the distance), so bumpy ceilings and glossy tiles do not shimmer or sparkle
+    '  vec3 dNx = dFdx(N), dNy = dFdy(N);',
+    '  float kVar = min(2.0 * 0.25 * (dot(dNx, dNx) + dot(dNy, dNy)), ' + f3(SPEC_AA_MAX) + ') * uSpecAA;',
     '  vec3 lit; vec3 spec = vec3(0.0);',
     '  if (vCol.a > 0.5) { lit = vec3(vCol.a > 1.5 ? 1.0 : ' + f3(EMISSIVE) + '); }',
     '  else {',
@@ -131,7 +141,8 @@
     '    if (uMode==3) lit += ' + f3(VIEW_FILL) + ' * (0.6 + 0.4*clamp(dot(N, normalize(uBF + uBU*0.5)), 0.0, 1.0));',
     '    vec3 V = normalize(uCam - vPos);',
     '    float NV = max(dot(N, V), 0.0);',
-    '    float a = max(rough*rough, 0.02), a2 = a*a;',
+    '    float a = max(rough*rough, 0.02), a2 = clamp(a*a + kVar, 0.0, 1.0); a = sqrt(a2);',
+    '    vec3 lsum = vec3(0.0);',
     '    float rimW = shaped ? pow(1.0 - NV, 2.5) : 0.0;',
     '    if ((m4.x|m4.y|m4.z|m4.w) != 0u) for (int i=0;i<' + MAX_LIGHTS + ';i++){',
     '      if (i>=uNumLights) break;',
@@ -156,7 +167,7 @@
     '      } else {',
     '        add = uLCol[i].rgb * (at*at*(3.0-2.0*at)) * fac;',
     '      }',
-    '      lit += add * lam;',
+    '      lit += add * lam; lsum += add;',
     // rim: only edges that turn toward a light behind or beside the sprite (a back light, not an outline)
     '      if (rimW > 0.0) lit += add * ' + f3(RIM_K) + ' * rimW * max(nl, 0.0) * clamp(0.35 - dot(Ld, V), 0.0, 1.0);',
     '      if (nl > 0.0) {',
@@ -166,6 +177,12 @@
     // billboards have no real silhouette depth: fade their specular out toward grazing normals (else a bright ring)
     '        spec += add * min(nl * D * F * 0.25/max(LH*LH, 0.05) * PI, 8.0) * (sprite ? smoothstep(0.15, 0.55, NV) : 1.0);',
     '      }',
+    '    }',
+    // characters (enemy/npc): an always-on soft rim from the room (ambient + the lights reaching them) and a small
+    // lift, so dark-clad characters stay readable against a dark floor (art bible value rule). Props are untouched.
+    '    if (chr) {',
+    '      float edge = pow(1.0 - clamp(dot(N, uBF), 0.0, 1.0), 2.0);',
+    '      lit = lit * ' + f3(CHAR_LIFT) + ' + edge * ' + f3(CHAR_RIM) + ' * (lin(vCol.rgb) + 0.5 * lsum + ' + f3(CHAR_RIM_FLOOR) + ');',
     '    }',
     '    lit = min(lit, vec3(uMode==3 ? ' + f3(VIEW_MAX) + ' : 3.0));',
     '  }',
@@ -799,7 +816,8 @@
       var col = baseLight(w, SD.collide.cellAt(p[0], p[1]));
       var lx = cx - rx * ww / 2, ly = cy - ry * ww / 2, hx = cx + rx * ww / 2, hy = cy + ry * ww / 2, zt = zb + hh;
       // normal slot: entity position (light-mask cell) and the mirror sign for the normal map's x
-      var ex = p[0], ey = p[1], ms = (flip ? -1 : 1) * (reg && spr.has[pg] ? 1 : 2);
+      var chr = e.kind === 'enemy' || e.kind === 'npc';
+      var ex = p[0], ey = p[1], ms = (flip ? -1 : 1) * ((reg && spr.has[pg] ? 1 : 2) + (chr && reg ? 2 : 0));
       S.v(lx, ly, zb, u0, v1, pg, ex, ey, ms, col[0], col[1], col[2], flag);
       S.v(hx, hy, zb, u1, v1, pg, ex, ey, ms, col[0], col[1], col[2], flag);
       S.v(hx, hy, zt, u1, v0, pg, ex, ey, ms, col[0], col[1], col[2], flag);
@@ -1052,6 +1070,7 @@
     gl.uniform2i(U.uGrid, maskW, maskH);
     gl.uniform1f(U.uAlpha, 1);
     gl.uniform1f(U.uOutScale, outScale);
+    gl.uniform1f(U.uSpecAA, E.specAA);
     gl.uniform1i(U.uA2C, 0);
     // sprites: camera-space normals with world up (billboards turn with the camera's yaw only)
     gl.uniform3f(U.uBR, B.r[0], B.r[1], 0); gl.uniform3f(U.uBU, 0, 0, 1);
@@ -1223,7 +1242,7 @@
       if (caps.msaa < 2) caps.msaa = 0;
       E.caps = caps;
       prog = compile(VS, FS);
-      ['uVP', 'uTex', 'uTexN', 'uTexR', 'uSpr', 'uSprN', 'uSprR', 'uMask', 'uMode', 'uNumLights', 'uAlpha', 'uA2C', 'uOutScale', 'uBR', 'uBU', 'uBF', 'uNAvg', 'uLPos', 'uLCol', 'uLExt', 'uCam', 'uFogCol', 'uFogDen', 'uGrid', 'uFlags']
+      ['uVP', 'uTex', 'uTexN', 'uTexR', 'uSpr', 'uSprN', 'uSprR', 'uMask', 'uMode', 'uNumLights', 'uAlpha', 'uA2C', 'uOutScale', 'uBR', 'uBU', 'uBF', 'uNAvg', 'uSpecAA', 'uLPos', 'uLCol', 'uLExt', 'uCam', 'uFogCol', 'uFogDen', 'uGrid', 'uFlags']
         .forEach(function (n) { U[n] = gl.getUniformLocation(prog, n); });
       gl.useProgram(prog);
       gl.uniform1i(U.uTex, 0); gl.uniform1i(U.uSpr, 1); gl.uniform1i(U.uMask, 2); gl.uniform1i(U.uFlags, 3); gl.uniform1i(U.uTexN, 4); gl.uniform1i(U.uSprN, 5);
