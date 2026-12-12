@@ -20,10 +20,15 @@ module.exports = async function () {
   const pc = await open();
   try {
     const r = await pc.page.evaluate(() => ({ dev: SD.device, tier: SD.engine.tier, msaa: SD.engine.caps.msaa, cap: SD.engine.maxLights,
-      res: SD.defaultSettings().resScale, key: SD.settingsKey, mem: SD.engine.stats.mem, canvas: document.getElementById('view').width }));
+      res: SD.defaultSettings().resScale, key: SD.settingsKey, mem: SD.engine.stats.mem, canvas: document.getElementById('view').width,
+      atlas: SD.engine.stats.atlas }));
     console.log('  engine-mobile PC: ' + JSON.stringify(r));
     check(r.dev.tier === 'high' && !r.dev.touch && r.tier === 'high' && r.cap === 32 && r.res === 1 && r.key === 'shreddead.settings', 'PC profile ' + JSON.stringify(r));
     check(r.canvas === 1280, 'PC renders 1280x720 at resScale 1: ' + r.canvas);
+    // view frames are drawn about 1:1: no mip chain (memory); sprites and textures keep theirs
+    check(r.atlas.viewPages > 0 && !r.atlas.viewMips && r.atlas.spriteMips, 'view pages without mips, sprites with: ' + JSON.stringify(r.atlas));
+    console.log('  engine-mobile PC GPU memory (MB): ' + JSON.stringify(r.mem));
+    check(r.mem.total < 384, 'PC pack over the 384 MB GPU budget: ' + JSON.stringify(r.mem));
     check(!pc.errors.length, 'PC page errors: ' + pc.errors.join(' | '));
   } finally { await pc.close(); }
 
@@ -32,8 +37,10 @@ module.exports = async function () {
   const P = m.page;
   try {
     const r = await P.evaluate(() => ({ dev: SD.device, tier: SD.engine.tier, msaa: SD.engine.caps.msaa, cap: SD.engine.maxLights,
-      res: SD.settings.resScale, key: SD.settingsKey, canvas: document.getElementById('view').width, buttons: SD.input.touchButtons.map(b => b.id) }));
+      res: SD.settings.resScale, key: SD.settingsKey, canvas: document.getElementById('view').width, buttons: SD.input.touchButtons.map(b => b.id),
+      mem: SD.engine.stats.mem, atlas: SD.engine.stats.atlas, dpr: devicePixelRatio, ch: document.getElementById('view').height }));
     console.log('  engine-mobile lite: ' + JSON.stringify(r));
+    check(r.ch === 360 && !r.atlas.viewMips, 'lite: canvas is the internal size (not devicePixelRatio-scaled), no view mips: ' + JSON.stringify(r));
     check(r.dev.tier === 'lite' && r.dev.touch && r.tier === 'lite' && r.msaa === 0 && r.cap === 16 && r.res === 0.5 && r.key === 'shreddead.settings.lite', 'lite profile ' + JSON.stringify(r));
     check(r.canvas === 640, 'lite renders 640x360 at its default resScale 0.5: ' + r.canvas);
     check(['fire', 'bash', 'jump', 'use'].every(b => r.buttons.includes(b)), 'touch buttons ' + r.buttons);
@@ -108,7 +115,7 @@ module.exports = async function () {
         if (!P) return P;
         const pages = await Promise.all(P.pages.map(half)), norms = await Promise.all((P.normals || []).map(half));
         const rough = await Promise.all((P.rough || []).map(half));
-        return Object.assign({}, P, { pages: pages.map(x => x && x.url), normals: norms.map(x => x && x.url), rough: rough.map(x => x && x.url), ref: [pages[0].w, pages[0].h] });
+        return Object.assign({}, P, { pages: pages.map(x => x && x.url), normals: norms.map(x => x && x.url), rough: rough.map(x => x && x.url), ref: P.ref || [pages[0].w, pages[0].h] });   // keep the pack's own ref (the lite pack already has one)
       }
       SD.debug.teleport(23.5, 22, -Math.PI / 2, 0.05);
       ['shredder', 'grunge', 'blues'].forEach((t, i) => SD.debug.spawn(t, 22 + i * 1.5, 19.5, Math.PI / 2));
@@ -127,7 +134,7 @@ module.exports = async function () {
       await SD.engine.loadAtlases(L);
       return { memHigh, memLite, diffFrac, wrongFrac };
     });
-    console.log('  engine-mobile memory (MB): PC pack ' + JSON.stringify(lite.memHigh) + ' | half-size pack ' + JSON.stringify(lite.memLite) + ' | px changed ' + (lite.diffFrac * 100).toFixed(2) + '% (without ref: ' + (lite.wrongFrac * 100).toFixed(2) + '%)');
+    console.log('  engine-mobile memory (MB): mobile app pack ' + JSON.stringify(lite.memHigh) + ' | half-size pack ' + JSON.stringify(lite.memLite) + ' | px changed ' + (lite.diffFrac * 100).toFixed(2) + '% (without ref: ' + (lite.wrongFrac * 100).toFixed(2) + '%)');
     check(lite.memLite.sprites < lite.memHigh.sprites * 0.3, 'half-size pages should use about a quarter of the memory: ' + JSON.stringify(lite));
     check(lite.diffFrac < 0.03 && lite.wrongFrac > lite.diffFrac * 3, 'sprites with ref coordinates should stay in place on half-size pages: ' + JSON.stringify([lite.diffFrac, lite.wrongFrac]));
     await save(P, 'b2-mobile-lite-pack');

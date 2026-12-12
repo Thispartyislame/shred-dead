@@ -125,6 +125,7 @@ module.exports = async function (opts) {
     });
 
     const atlas = await P.evaluate(() => SD.engine.stats.atlas);
+    check(!atlas.viewMips && atlas.spriteMips, 'view pages must have no mip chain, sprite pages must: ' + JSON.stringify(atlas));
     check(atlas.spritePages === 2 && atlas.spriteNormals === 1 && atlas.texNormals && atlas.viewPages === 1 && atlas.viewNormals === 1, 'atlas stats ' + JSON.stringify(atlas));
 
     // ---- multi-page: a sprite on page 1 renders with its own colour; page 0 sprite next to it

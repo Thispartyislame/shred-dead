@@ -52,7 +52,7 @@
   E.bloom = BLOOM_K;
   E.look = [1.3, 1.3];   // AgX look: [contrast power, saturation]
   E.stats = { drawCalls: 0, lights: 0, sprites: 0, cpuMs: 0 };
-  E.images = {};        // decoded atlases (HTMLImageElement) for 2D canvas users (HUD)
+  E.images = {};        // decoded HUD atlas (HTMLImageElement) for 2D canvas users
 
   // ------------------------------------------------------------------ shaders
   var VS = [
@@ -89,6 +89,7 @@
     'float hash1(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233)))*43758.5453); }',
     'vec3 discoCol(float h){ h=fract(h)*6.0; return clamp(vec3(abs(h-3.0)-1.0, 2.0-abs(h-2.0), 2.0-abs(h-4.0)),0.0,1.0); }',
     'vec3 lin(vec3 c){ return pow(max(c, vec3(0.0)), vec3(2.2)); }',
+    'vec3 unpackN(vec2 t){ vec2 v = t*2.0-1.0; return vec3(v, sqrt(max(1.0 - dot(v, v), 0.0))); }',
     'void main(){',
     '  vec4 tex; bool sprite = uMode==1 || uMode==3; vec3 N; vec3 NA = vec3(0.0); float rough = ' + f3(DEF_ROUGH) + '; bool shaped = false;',
     '  if (vCol.a > 1.5) { tex = vec4(1.0,0.0,1.0,1.0); N = sprite ? uBF : vNrm; NA = N; }',
@@ -96,7 +97,7 @@
     '    tex = texture(uSpr, vUV);',
     '    if (tex.a < (uA2C==1 || uMode==3 ? 0.02 : 0.5)) discard;',
     '    tex.rgb /= tex.a;',
-    '    vec3 n = texture(uSprN, vUV).xyz*2.0-1.0; n.x *= sign(vNrm.z);',
+    '    vec3 n = unpackN(texture(uSprN, vUV).xy); n.x *= sign(vNrm.z);',
     '    N = normalize(uBR*n.x + uBU*n.y + uBF*n.z);',
     '    shaped = abs(vNrm.z) < 1.5;',
     '    vec3 na = shaped ? uNAvg : vec3(0.0,0.0,1.0);',
@@ -104,7 +105,7 @@
     '    rough = texture(uSprR, vUV).r;',
     '  } else {',
     '    tex = texture(uTex, vUV); if (tex.a > 0.004) tex.rgb /= tex.a;',
-    '    vec3 n = texture(uTexN, vUV).xyz*2.0-1.0;',
+    '    vec3 n = unpackN(texture(uTexN, vUV).xy);',
     '    bool flr = abs(vNrm.z) > 0.5;',
     '    vec3 T = flr ? vec3(1.0,0.0,0.0) : vec3(vNrm.y,-vNrm.x,0.0);',
     '    vec3 B = flr ? vec3(0.0,-1.0,0.0) : vec3(0.0,0.0,1.0);',
@@ -270,20 +271,23 @@
     gl.texParameteri(target, gl.TEXTURE_WRAP_T, wrap);
   }
   function fill(n, v) { var d = new Uint8Array(n * v.length); for (var i = 0; i < d.length; i += v.length) for (var k = 0; k < v.length; k++) d[i + k] = v[k]; return d; }
-  var FLAT_N = [128, 128, 255, 255], ROUGH_V = [Math.round(DEF_ROUGH * 255)];
+  var FLAT_N2 = [128, 128], ROUGH_V = [Math.round(DEF_ROUGH * 255)];
   function levels(w, h) { return Math.floor(Math.log2(Math.max(w, h))) + 1; }
   // One mipmapped TEXTURE_2D_ARRAY. o: { w, h, n, red (R8 instead of RGBA8), premult, raw (no colour conversion),
   // wrap, maxLevel, base: Uint8Array for one layer (put under every layer a source does not cover), extra: [{layer, data}],
   // src: [{img, layer, depth}] (depth > 1 = a vertical strip of square layers) }. Returns { tex, bytes }.
   function makeArray(o) {
-    var tex = gl.createTexture(), bpp = o.red ? 1 : 4, fmt = o.red ? gl.RED : gl.RGBA;
-    var lv = o.w * o.h > 1 ? levels(o.w, o.h) : 1;
+    // red: R8 (roughness); rg: RG8 (normal maps keep x, y; the shader rebuilds z >= 0, half the memory of RGBA8)
+    var tex = gl.createTexture(), bpp = o.red ? 1 : o.rg ? 2 : 4, fmt = o.red ? gl.RED : o.rg ? gl.RG : gl.RGBA;
+    var lv = o.w * o.h > 1 && !o.noMips ? levels(o.w, o.h) : 1;
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex);
-    gl.texStorage3D(gl.TEXTURE_2D_ARRAY, lv, o.red ? gl.R8 : gl.RGBA8, o.w, o.h, o.n);
+    gl.texStorage3D(gl.TEXTURE_2D_ARRAY, lv, o.red ? gl.R8 : o.rg ? gl.RG8 : gl.RGBA8, o.w, o.h, o.n);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
     var covered = {};
     (o.src || []).forEach(function (s) { if (s.img && s.img.width >= o.w && s.img.height >= o.h * (s.depth || 1)) for (var k = 0; k < (s.depth || 1); k++) covered[s.layer + k] = true; });
-    if (o.base) for (var l = 0; l < o.n; l++) if (!covered[l]) gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, l, o.w, o.h, 1, fmt, gl.UNSIGNED_BYTE, o.base);
+    // o.base may be a function: the (large) fill layer is only built when some layer is not covered by an image
+    var base = null;
+    if (o.base) for (var l = 0; l < o.n; l++) if (!covered[l]) { base = base || (typeof o.base === 'function' ? o.base() : o.base); gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, l, o.w, o.h, 1, fmt, gl.UNSIGNED_BYTE, base); }
     (o.extra || []).forEach(function (x) { gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, x.layer, o.w, o.h, 1, fmt, gl.UNSIGNED_BYTE, x.data); });
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, !!o.premult);
     gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, o.raw ? gl.NONE : gl.BROWSER_DEFAULT_WEBGL);
@@ -307,9 +311,9 @@
       gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
     } else gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     var used = Math.min(lv, o.maxLevel != null ? o.maxLevel + 1 : lv);
-    return { tex: tex, bytes: o.w * o.h * o.n * bpp * (used > 1 ? 4 / 3 : 1), mips: lv > 1 };
+    return { tex: tex, bytes: o.w * o.h * o.n * bpp * (used > 1 ? 4 / 3 : 1), mips: lv > 1, levels: lv };
   }
-  function flatArray(red) { return makeArray({ w: 1, h: 1, n: 1, red: red, wrap: gl.REPEAT, base: new Uint8Array(red ? ROUGH_V : FLAT_N) }); }
+  function flatArray(red) { return makeArray({ w: 1, h: 1, n: 1, red: red, rg: !red, wrap: gl.REPEAT, base: new Uint8Array(red ? ROUGH_V : FLAT_N2) }); }
 
   // Textures (C6): colour strip -> layers 0..n-1 plus a checker fallback layer; normals and roughness strips (or flat).
   // textures.size 256 from build 2 (64 still accepted: the shader works in repeats per cell, not texels).
@@ -326,7 +330,7 @@
       if (!im || !names.length) return flatArray(red);
       if (im.width !== size) console.warn('engine: texture ' + (red ? 'roughness' : 'normals') + ' strip width ' + im.width + ' != ' + size);
       var k = Math.min(names.length, Math.floor(im.height / size));
-      return makeArray({ w: size, h: size, n: n, red: red, raw: true, wrap: gl.REPEAT, base: red ? fill(size * size, ROUGH_V) : fill(size * size, FLAT_N),
+      return makeArray({ w: size, h: size, n: n, red: red, rg: !red, raw: true, wrap: gl.REPEAT, base: red ? fill(size * size, ROUGH_V) : fill(size * size, FLAT_N2),
         src: im.width === size && k ? [{ img: im, layer: 0, depth: k }] : [] });
     }
     var nn = strip(nimg, false), rr = strip(rimg, true);
@@ -336,25 +340,26 @@
   }
   // Atlas pages (sprites, view) as one TEXTURE_2D_ARRAY of the largest page size; normals and roughness as two more
   // arrays whose missing pages are flat / DEF_ROUGH. Mip levels are capped (MAXLV) so far-away sprites do not bleed
-  // into their neighbours on the page. Returns { tex, ntex, rtex, w, h, pages, has, normals, bytes }.
+  // into their neighbours on the page. noMips: base level only (view frames are drawn about 1:1, never minified much,
+  // so a mip chain would only cost memory). Returns { tex, ntex, rtex, w, h, pages, has, normals, bytes, mips }.
   var PAGE_MAXLV = 4;
-  function buildPages(imgs, nimgs, rimgs, fallbackChecker) {
+  function buildPages(imgs, nimgs, rimgs, fallbackChecker, noMips) {
     var w = 0, h = 0, n = imgs.length;
     imgs.forEach(function (im) { if (im) { w = Math.max(w, im.width); h = Math.max(h, im.height); } });
     var out = { w: w || 8, h: h || 8, pages: n, has: imgs.map(function (im, i) { return !!(im && nimgs[i]); }), normals: 0, bytes: 0 };
     var c;
     if (!w) c = makeArray({ w: 8, h: 8, n: 1, wrap: gl.CLAMP_TO_EDGE, base: fallbackChecker ? checker(8) : new Uint8Array(256) });
-    else c = makeArray({ w: w, h: h, n: n, premult: true, wrap: gl.CLAMP_TO_EDGE, maxLevel: PAGE_MAXLV, base: new Uint8Array(w * h * 4),
+    else c = makeArray({ w: w, h: h, n: n, premult: true, wrap: gl.CLAMP_TO_EDGE, maxLevel: PAGE_MAXLV, noMips: noMips, base: function () { return new Uint8Array(w * h * 4); },
       src: imgs.map(function (im, i) { return { img: im, layer: i }; }) });
-    out.tex = c.tex; out.bytes += c.bytes;
+    out.tex = c.tex; out.bytes += c.bytes; out.mips = c.mips;
     function side(list, red) {
       var any = w && list.some(function (im, i) { return im && i < n; });
       if (!any) return flatArray(red);
-      return makeArray({ w: w, h: h, n: n, red: red, raw: true, wrap: gl.CLAMP_TO_EDGE, maxLevel: PAGE_MAXLV,
-        base: red ? fill(w * h, ROUGH_V) : fill(w * h, FLAT_N), src: list.slice(0, n).map(function (im, i) { return { img: im, layer: i }; }) });
+      return makeArray({ w: w, h: h, n: n, red: red, raw: true, wrap: gl.CLAMP_TO_EDGE, maxLevel: PAGE_MAXLV, noMips: noMips,
+        base: function () { return red ? fill(w * h, ROUGH_V) : fill(w * h, FLAT_N2); }, rg: !red, src: list.slice(0, n).map(function (im, i) { return { img: im, layer: i }; }) });
     }
     var nn = side(nimgs, false), rr = side(rimgs || [], true);
-    out.ntex = nn.tex; out.rtex = rr.tex; out.bytes += nn.bytes + rr.bytes;
+    out.ntex = nn.tex; out.rtex = rr.tex; out.bytes += nn.bytes + rr.bytes; out.mips = out.mips || nn.mips || rr.mips;
     out.normals = nimgs.filter(function (im, i) { return im && i < n; }).length;
     return out;
   }
@@ -1174,21 +1179,22 @@
     function all(list) { return Promise.all(list.map(loadImage)); }
     var r = await Promise.all([loadImage(Tx.image), loadImage(Tx.normals), all(sPages), all(sNorms), all(vPages), all(vNorms), loadImage(A.hud && A.hud.image),
       loadImage(Tx.rough), all(sRough), all(vRough)]);
-    E.images = { textures: r[0], sprites: r[2][0] || null, spritePages: r[2], view: r[4], hud: r[6] };
+    // keep only the HUD image: holding the decoded atlas pages would keep tens of MB of bitmaps alive after upload
+    E.images = { hud: r[6] };
     if (texArray) gl.deleteTexture(texArray);
     if (texNArray) gl.deleteTexture(texNArray);
     if (texRArray) gl.deleteTexture(texRArray);
     dropPages(spr); dropPages(view);
     buildTextureArray(Tx, r[0], r[1], r[7]);
     spr = buildPages(r[2], r[3], r[8], true);
-    view = r[4].length && r[4].some(Boolean) ? buildPages(r[4], r[5], r[9], false) : null;
+    view = r[4].length && r[4].some(Boolean) ? buildPages(r[4], r[5], r[9], false, true) : null;
     // Region coordinates are in the pixels of a `ref: [w, h]` page (the PC pack's page size) when the pack says so (the
     // mobile pack has half-size pages with the same regions); else in the pages' own pixels.
     function ref(P, info) { if (!P) return; var r = info && info.ref; P.rw = r && r[0] || P.w; P.rh = r && r[1] || P.h; }
     ref(spr, Sp); ref(view, Vw);
     texMem.sprites = spr.bytes; texMem.view = view ? view.bytes : 0;
     E.stats.atlas = { spritePages: spr.pages, spriteNormals: spr.normals, texNormals: !!r[1], texRough: !!r[7], spriteRough: r[8].filter(Boolean).length,
-      viewPages: view ? view.pages : 0, viewNormals: view ? view.normals : 0, texSize: Tx.size || 64, spritePage: [spr.w, spr.h] };
+      viewPages: view ? view.pages : 0, viewNormals: view ? view.normals : 0, viewMips: !!(view && view.mips), spriteMips: !!spr.mips, texSize: Tx.size || 64, spritePage: [spr.w, spr.h] };
     E._memWarned = false;
     if (fboW) memStats();
     E._viewWarned = false;
