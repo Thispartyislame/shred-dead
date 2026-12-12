@@ -56,6 +56,9 @@ Still synthesized and original; player shots still land in key with what the ban
 - Deterministic simulation: fixed 60 Hz game tick and a seeded RNG (`SD.rand`). Rendering
   interpolates between ticks. Tests rely on this.
 - Original code only. No assets ripped from other games.
+- **PC and mobile, always together** (Steve, 2026-12-11; the game is a NAMM promo opened from a QR code): every
+  feature ships working with keyboard + mouse AND touch on phones/tablets in landscape, in the same build. No
+  "mobile later". Every area tests both (see C10 and Testing).
 
 ## Architecture (planned; builders keep this up to date)
 ```
@@ -420,7 +423,26 @@ calls `SD.engine.applySettings` if present). The **ui owns the pause key**: noth
   the lights near the player (ambient + nearest lights, muzzle flash), so stage colours and the disco ball play over
   the instrument. The 2D `#hud` canvas keeps everything else (bar, text, crosshair).
 
+### C10. PC and mobile (from build 2)
+- Device profile `SD.device = { touch: bool, mobile: bool, tier: 'high'|'lite' }`, set by core at startup (touch =
+  coarse pointer or touch events; tier 'lite' on phones/tablets or small GPUs; overridable in options and with
+  `?tier=lite|high`, `?touch=1`).
+- Assets: the packer writes `js/gen/assets.js` (high) and `js/gen/assets-lite.js` (half-resolution pages, same
+  regions in normalised UV terms (the engine scales by page size), same names). `index.html` loads one of them
+  (a tiny inline check before the script tags, using `?tier=` or the device), everything else is identical.
+- Input: core turns touch into the same actions and look deltas as the keyboard/mouse (C2 `SD.input`): left-thumb
+  virtual stick = move (run when pushed to the edge), drag anywhere on the right half = look (sensitivity in
+  options), on-screen buttons = fire (hold), bash, jump, use, weapon next/prev, grenade later; tap the HUD instrument
+  to switch. `SD.input.touchButtons` lists the button rects the ui draws so both agree. No pointer lock on touch.
+- ui draws the touch controls (only when `SD.device.touch`), fits HUD and menus to phone screens in landscape (and
+  a "rotate your phone" screen in portrait), requests fullscreen + landscape lock on first tap where allowed, and
+  starts audio on that tap.
+- Performance on phones: default resScale 0.5 on 'lite', bloom off or eighth-res, light cap 16; keep 30+ fps on a
+  mid-range phone. Memory: 'lite' within ~128 MB GPU and ~20 MB download for a level.
+
 ## Testing
 `npm install` once, then `node tests/run-all.js` (Playwright + Chromium, WebGL via SwiftShader; see
 tests/README.md). All must pass before committing. Every feature someone can see gets a screenshot
-check; every gameplay rule gets a deterministic test through `SD.debug`.
+check; every gameplay rule gets a deterministic test through `SD.debug`. **Every area also runs its browser tests in
+a mobile profile** (Playwright device emulation: landscape phone viewport, `hasTouch`, `isMobile`, `?tier=lite`) with
+`tests/lib.js` `open({ mobile: true })`, and checks touch input where it applies.

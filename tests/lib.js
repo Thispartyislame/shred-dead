@@ -20,11 +20,17 @@ async function open(opts = {}) {
   const browser = await chromium.launch({
     args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required']
   });
-  const page = await browser.newPage({ viewport: opts.viewport || { width: 1280, height: 720 }, deviceScaleFactor: 1 });
+  // opts.mobile: a landscape phone (touch, mobile, lite assets). C10 in CLAUDE.md.
+  const ctxOpts = opts.mobile
+    ? { viewport: opts.viewport || { width: 844, height: 390 }, deviceScaleFactor: opts.deviceScaleFactor || 2, hasTouch: true, isMobile: true,
+        userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36' }
+    : { viewport: opts.viewport || { width: 1280, height: 720 }, deviceScaleFactor: opts.deviceScaleFactor || 1 };
+  const page = await (await browser.newContext(ctxOpts)).newPage();
   const errors = [];
   page.on('pageerror', e => errors.push(String(e)));
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
-  const query = opts.query == null ? 'test=1' : opts.query;
+  let query = opts.query == null ? 'test=1' : opts.query;
+  if (opts.mobile && !/tier=/.test(query)) query += (query ? '&' : '') + 'tier=lite&touch=1';
   await page.goto('file://' + path.join(ROOT, 'index.html') + (query ? '?' + query : ''));
   await page.waitForFunction(() => window.SD && window.SD.ready, null, { timeout: opts.timeout || 30000 });
   return { browser, page, errors, close: () => browser.close() };
