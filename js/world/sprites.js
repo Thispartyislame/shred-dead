@@ -51,19 +51,19 @@
     trash_can: { size: [36, 44], scale: PR, angles: 1, anims: one() },
     coat_rack: { size: [40, 80], scale: PR, angles: 1, anims: one() },
     mixing_desk: { size: [72, 64], scale: PR, angles: 1, anims: one() },
-    // projectiles (looping) and effects (play once); centered: drawn centred on their position (engine rule for
+    // projectiles (looping) and effects (play once), rendered in Blender at 128 px per unit (blender/models/fx.py); centered: drawn centred on their position (engine rule for
     // projectile/fx entities), so the packer must not crop their frames (it crops the others from the top and sides)
-    bolt_chord: { size: [24, 24], scale: U, angles: 1, anims: one(3, 15), fullbright: true, centered: true },
-    note_pellet: { size: [12, 14], scale: U, angles: 1, anims: one(2, 10), fullbright: true, centered: true },
-    bass_wave: { size: [48, 32], scale: U, angles: 1, anims: one(3, 12), fullbright: true, centered: true },
-    enemy_arpeggio: { size: [14, 14], scale: U, angles: 1, anims: one(2, 12), fullbright: true, centered: true },
-    enemy_bent_note: { size: [16, 18], scale: U, angles: 1, anims: one(2, 6), fullbright: true, centered: true },
-    enemy_flame: { size: [24, 32], scale: U, angles: 1, anims: one(3, 12), fullbright: true, centered: true },
-    fx_puff: { size: [24, 24], scale: U, angles: 1, anims: one(4, 12, false), centered: true },
-    fx_spark: { size: [16, 16], scale: U, angles: 1, anims: one(3, 20, false), fullbright: true, centered: true },
-    fx_picks: { size: [32, 32], scale: U, angles: 1, anims: one(4, 10, false), fullbright: true, centered: true },
-    fx_glitter: { size: [32, 32], scale: U, angles: 1, anims: one(4, 10, false), fullbright: true, centered: true },
-    fx_hairspray: { size: [32, 32], scale: U, angles: 1, anims: one(4, 10, false), centered: true }
+    bolt_chord: { size: [48, 48], scale: PR, angles: 1, anims: one(3, 15), fullbright: true, centered: true },
+    note_pellet: { size: [24, 28], scale: PR, angles: 1, anims: one(2, 10), fullbright: true, centered: true },
+    bass_wave: { size: [96, 64], scale: PR, angles: 1, anims: one(3, 12), fullbright: true, centered: true },
+    enemy_arpeggio: { size: [28, 28], scale: PR, angles: 1, anims: one(2, 12), fullbright: true, centered: true },
+    enemy_bent_note: { size: [32, 36], scale: PR, angles: 1, anims: one(2, 6), fullbright: true, centered: true },
+    enemy_flame: { size: [48, 64], scale: PR, angles: 1, anims: one(3, 12), fullbright: true, centered: true },
+    fx_puff: { size: [48, 48], scale: PR, angles: 1, anims: one(4, 12, false), centered: true },
+    fx_spark: { size: [32, 32], scale: PR, angles: 1, anims: one(3, 20, false), fullbright: true, centered: true },
+    fx_picks: { size: [64, 64], scale: PR, angles: 1, anims: one(4, 10, false), fullbright: true, centered: true },
+    fx_glitter: { size: [64, 64], scale: PR, angles: 1, anims: one(4, 10, false), fullbright: true, centered: true },
+    fx_hairspray: { size: [64, 64], scale: PR, angles: 1, anims: one(4, 10, false), centered: true }
   };
 
   // Let the packed art decide frame counts, sizes and extra anims (hand-drawn art may differ from the placeholders).

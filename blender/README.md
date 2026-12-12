@@ -11,27 +11,40 @@ maps (art bible in CLAUDE.md: funny content, serious rendering). Every script ru
 | `build.py <name...\|all\|characters\|props>` | builds the scripted model from `models/` and saves `art/blender/<name>.blend` (never over a `.blend` Steve changed) |
 | `render.py <name...\|all> [anim...] [--out DIR] [--samples N] [--angles 0,2] [--frames N] [--rebuild]` | renders a `.blend` -> `art/sprites/<name>/<anim>_<angle>_<frame>.png` + `_n.png` + `_r.png`; works for ANY `art/blender/<name>.blend` (also Steve's own, see below); builds a missing scripted one first; `--out` writes elsewhere and records nothing |
 | `textures.py [name...]` | renders the 256x256 wall/floor/ceiling colour textures into `art/textures/` |
+| `render.py fx` / `pickups` | projectiles, effects (`models/fx.py`: glowing cores in soft glow shells, centred) and pickups (`models/pickups.py`) |
 | `viewmodels/` | first-person instruments (the other dev-world builder; its own record `art/.placeholders-view.json`) |
 
 ## Your own characters: MPFB2 + Mixamo (no script edits needed)
 `render.py` renders any `art/blender/<name>.blend` that has an armature with actions named after the game's
-animations. To replace e.g. the shredder with your own model (Windows, Blender 4.2+):
-1. **Human**: install the MPFB2 extension (Edit > Preferences > Get Extensions, search "MPFB"), create a human
-   (MPFB tab > New human), dress it, add a hair or a proxy; give it the default skeleton ("Game engine" rig works
-   best with Mixamo). Model the costume/guitar on top. Keep the feet on the ground at the origin, facing -Y
-   (Blender's front view, numpad 1). Size: the player is 0.875 units tall in the game, so an enemy is about 0.95 m
-   tall in Blender (1 Blender unit = 1 game unit = 1 grid cell). Scale the whole thing down if MPFB made it 1.8 m.
-2. **Animations**: export the body as FBX (File > Export > FBX, armature + mesh), upload it to mixamo.com, pick
-   animations and download each as FBX "without skin", **In Place** ticked for walks. Import them into your .blend
-   (File > Import > FBX), and in the Action editor rename each action to one of: `idle walk attack pain death`
-   (enemies), `play` / `hide` (band). Names like `Armature|Walking` or `Dying` are recognised too. Assign each action
-   to your armature once so it is linked; delete the imported extra armatures.
-3. Save as `art\blender\shredder.blend` (the same name as the sprite).
-4. Render: `blender -b art\blender\shredder.blend --python blender\render.py -- shredder`, then
-   `node tools\pack-assets.js`. The frame size, frame counts (idle 6, walk 8, attack 6, pain 3, death 10, play 8,
-   hide 4, spread over each action) and the density (136 px per unit, as in js/world/sprites.js) are worked out automatically. To change them, add a scene
-   custom property `sd_sprite` (JSON, see below).
+animations (`idle walk attack pain death` for enemies, `play hide` for the band). The reliable route keeps
+**Mixamo's own skeleton** for the model and every animation, so all actions fit the same bones:
+1. **Make the human** in Blender 4.2+ with the MPFB2 extension (Edit > Preferences > Get Extensions > "MPFB"):
+   MPFB tab > New human, add clothes/hair, model the costume and the guitar (parent the guitar to the mesh or join
+   it). No rig needed. File > Export > FBX: "Selected Objects", Path Mode "Copy" with the embed button on.
+2. **Rig and animate on mixamo.com**: upload that FBX, place the markers, then for each animation:
+   - the first one (e.g. an idle): Download, Format FBX Binary, Skin **With Skin**, 30 fps;
+   - every other one (walk, attack, hit reaction, death): Skin **Without Skin**; for walks tick **In Place**.
+3. **Import** (File > Import > FBX) the "With Skin" file first, with these options: Automatic Bone Orientation **on**,
+   Ignore Leaf Bones **on**, Animation **on**, everything else default. That armature (`Armature`) is your model.
+4. **Add the other animations**: import each "Without Skin" FBX the same way. Every import brings an action named
+   `Armature|mixamo.com|Layer0` (they all get that name, so do one at a time): open Dope Sheet > Action Editor,
+   select **your** armature, pick the new action from the list, rename it to `walk` (or `attack`, `pain`, `death`,
+   `idle`), click the shield (Fake User) so it is saved. Then delete the extra armature that came with the import.
+5. **Size and place**: the game is in grid units (the player is 0.875 tall). Select the armature, set its Scale so
+   the character is about 0.95 tall for an enemy (a 1.8 m Mixamo human: Scale ~0.53; don't apply it), feet at the
+   origin, facing -Y (Blender's front view, numpad 1). Mixamo characters already face -Y.
+6. Save as `art\blender\<sprite>.blend` (e.g. `shredder.blend`: the name of the sprite it replaces).
+7. **Render**: `blender -b art\blender\shredder.blend --python blender\render.py -- shredder`, then
+   `node tools\pack-assets.js`. Frame size, frame counts (idle 6, walk 8, attack 6, pain 3, death 10, play 8,
+   hide 4, sampled evenly over each action) and the density (136 px per unit, as in `js/world/sprites.js`) are
+   worked out automatically; names like `Walking`, `Dying`, `Armature|idle` are recognised too. To change them, add
+   a scene custom property `sd_sprite` (JSON, keys below). `tests/world-blender.js` renders such a file (a rig with
+   no `sd_sprite`) to keep this working.
 Your `.blend` is never overwritten by the scripts. Delete it to get the procedural model back.
+
+**Repainting a rendered sprite by hand**: render.py keeps your edited colour PNG and leaves its `_n.png` / `_r.png`
+alone. If you change the *shape* (outline) of the frame, delete those two maps, or they will not fit (the packer
+masks them to your shape and warns; without them the frame is lit flat and 0.8 rough).
 
 ## How the procedural sprites are made
 - `models/realbody.py`: a realistic adult (~7.5 heads): one continuous body made with the Skin modifier, subdivided,
@@ -64,7 +77,8 @@ Your `.blend` is never overwritten by the scripts. Delete it to get the procedur
 
 ## Timing (2 CPU cores, shared with other renders)
 `render.py characters` (7 characters, 1,010 frames at ~200-360 px): about 25-30 minutes (1.3-2.5 s per frame; the
-boss is the slowest). `render.py props`: about 20 s. `textures.py`: about 8 minutes for 33 textures. `build.py all`:
+boss is the slowest). `render.py props`: about 20 s. `textures.py`: about 8 minutes for 33 textures; every texture tiles by construction (noise mapped onto a 4D torus,
+whole pattern counts per unit, geometry repeated at the neighbouring offsets) and it prints a seam check per texture. `build.py all`:
 about 10 s. One model: `render.py shredder`; one animation: `render.py shredder walk`.
 
 ## Adding a character

@@ -12,7 +12,7 @@
 // _n gets one derived from its brightness, without _r 0.8. A map whose shape differs from its colour PNG is masked to
 // the colour's shape (flat/0.8 where it has nothing) with a warning. Identical frames are stored once.
 // Colour is straight alpha (soft edges kept). Pages are WebP (sharp): colour lossy q90 with exact alpha, normals
-// near-lossless, roughness lossy; PNG if sharp is missing. Atlas pages are at most 2048x2048 and all pages of one atlas
+// lossless, roughness lossy; PNG if sharp is missing. Atlas pages are at most 2048x2048 and all pages of one atlas
 // share one size (TEXTURE_2D_ARRAY): `ref` [w, h] is that size in region pixels; frames have a 16 px gutter. Regions are identical in both
 // packs (PC pixels): the lite pages are exactly half of ref (frames sit on even pixels with even sizes), so UVs
 // are region / ref in both, and sprite sizes in the world do not change.
@@ -67,7 +67,9 @@ function blank(w, h, fill) {
 async function encode(png, kind) {
   if (!sharp) return 'data:image/png;base64,' + PNG.sync.write(png, { colorType: 6 }).toString('base64');
   const img = sharp(png.data, { raw: { width: png.width, height: png.height, channels: 4 } });
-  const opt = kind === 'normal' ? { nearLossless: true, quality: 60, effort: 4 } :
+  // normals lossless: near-lossless WebP nudges tiny soft-edge alpha values across 0, so the map no longer covers
+  // exactly the colour's pixels (C6)
+  const opt = kind === 'normal' ? { lossless: true, effort: 4 } :
     kind === 'rough' ? { quality: 80, alphaQuality: 100, effort: 4 } : { quality: 90, alphaQuality: 100, effort: 4, smartSubsample: true };
   return 'data:image/webp;base64,' + (await img.webp(opt).toBuffer()).toString('base64');
 }

@@ -8,8 +8,8 @@ Kinds of art here, all replaceable by hand:
 2. **Textures**: `textures/<name>.png` 256x256 colour, rendered by `python3 blender/textures.py`; `_n.png` and
    `_r.png` next to them come from `node tools/texture-normals.js`.
 3. **First-person instruments**: `view/<weapon>/` from `blender/vm_<weapon>.blend`; see `view/README.md`.
-4. **Pixel-art leftovers from build 1** (`node tools/gen-art.js`): pickups, projectiles, effects, HUD icons and faces.
-   They still work but do not match the HD look yet (next to be remade).
+4. **Pixel-art leftovers from build 1** (`node tools/gen-art.js`): HUD icons and faces only. Pickups, projectiles and
+   effects are Blender renders now (`blender/models/pickups.py`, `fx.py`, 128 px per unit).
 
 To replace any PNG, save your own over it with the **same name**, then run `node tools/pack-assets.js` (that rebuilds
 `js/gen/assets.js` for PC and `js/gen/assets-lite.js` for phones). No script ever overwrites a file you changed:
@@ -30,8 +30,8 @@ its own coloured lights through the normal and roughness maps.
 - Both must have the same size and shape (alpha) as the colour PNG; Blender renders always match.
 - **Missing is fine**: no `_n.png` = lit as flat; no `_r.png` = 0.8 rough. A texture without `_n.png` gets one made
   from its brightness by the packer.
-- If you repaint a rendered colour PNG and change its outline, the old maps no longer fit: the packer masks them to
-  your shape and warns. Delete them, or re-render the model.
+- If you repaint a rendered colour PNG and change its outline, **delete its `_n.png` and `_r.png`** (render.py keeps
+  them next to your edit, and they no longer fit: the packer masks them to your shape and warns).
 
 ## Sizes, budgets and the two packs
 - Density: characters 136 px per world unit (the art bible's 160 did not fit the PC memory budget with 8 angles), props 128, textures 256 per unit.
@@ -47,6 +47,8 @@ its own coloured lights through the normal and roughness maps.
 bar_wood bar_top bar_mirror tile_bathroom floor_bathroom stall_metal alley_brick cinder_block asphalt concrete dock_door
 metal_door wood_door front_doors ceiling_tiles ceiling_black acoustic_foam truss green_room_wall hazard_stripe lift_plate
 sky_night glass_window` (`glass_window` is semi-transparent). Grimy and desaturated; colour only in neon and signage.
+A texture repeats every unit across a wall or floor (a 3-unit wall shows it 3 times), so textures that cover big
+areas carry no one-off decals; `neon_beer` / `neon_guitar` are a neon tube trim band for that reason.
 64x64 PNGs still work (scaled up). A new texture is picked up automatically; use its name in a level legend.
 
 ## Sprites: `sprites/<thing>/<anim>_<angle>_<frame>.png` (+ `_n`, `_r`)
@@ -67,7 +69,7 @@ Adding frames makes the anim longer; a new anim name appears in `SD.SPRITES` aut
 
 Props (1 angle, `idle`): `amp_stack drum_kit mic_stand bar_stool table disco_ball (4 frames) toilet neon_sign (2,
 flicker) speaker van crate trash_can coat_rack mixing_desk`. Pickups (`nachos energy_drink picks leather_jacket
-key_pass power_encore weapon_twang_gun weapon_low_end`), projectiles and effects: build-1 pixel art for now.
+key_pass power_encore weapon_twang_gun weapon_low_end`), projectiles and effects: Blender, 128 px per unit, soft glow.
 Frame sizes are measured from the art by the packer; sizes in the PNGs are free.
 
 ## HUD: `hud/...`

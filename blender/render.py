@@ -64,7 +64,8 @@ def render_model(name, anims=None, out=None, samples=None, angles=None, max_fram
         flist = acts[an][:max_frames] if max_frames else acts[an]
         for i, f in enumerate(flist):
             sc.frame_set(f)
-            bottom = S.lowest_point(sc, spec)
+            # centred sprites (projectiles, fx): the origin is the middle of the frame, not its bottom edge
+            bottom = -spec['frame'][1] / spec['ppu'] / 2 if spec.get('centered') else S.lowest_point(sc, spec)
             for a in angs:
                 rot = S.place_camera(cam, spec, a, bottom)
                 p = S.render_passes(sc, rot)
@@ -115,9 +116,9 @@ def main():
     for p in pos:
         if p == 'all':
             names += [n for n in models.ALL] + [n for n in blends() if n not in models.MODULE]
-        elif p in ('characters', 'props', 'pickups') or p in known:
+        elif p in ('characters', 'props', 'pickups', 'fx') or p in known:
             names += B.expand([p])
-    anims = [p for p in pos if p not in known and p not in ('all', 'characters', 'props', 'pickups')] or None
+    anims = [p for p in pos if p not in known and p not in ('all', 'characters', 'props', 'pickups', 'fx')] or None
     out = opt.get('out')
     angles = [int(x) for x in str(opt['angles']).split(',')] if 'angles' in opt else None
     max_frames = int(opt['frames']) if 'frames' in opt else None

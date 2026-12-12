@@ -63,5 +63,18 @@ module.exports = async function () {
     const log3 = py(['blender/build.py', 'crate'], env);
     check(sha(blend) === b0, 'a hand-edited .blend is not overwritten by build.py');
     check(/changed by hand; kept/.test(log3), 'build.py says it kept the .blend: ' + log3.slice(-200));
+    // 4. Steve's own rigged model without sd_sprite (Mixamo-style action names): render.py works everything out
+    fs.mkdirSync(path.join(art, 'blender'), { recursive: true });
+    py(['tests/fixtures/make_rigged.py', path.join(art, 'blender/dude.blend')], env);
+    const out2 = path.join(tmp, 'out2');
+    const log4 = py(['blender/render.py', 'dude', '--out', out2, '--samples', '2'], env);
+    check(/dude: 70 frames \(2 anims x 5 angles\)/.test(log4), 'infer_spec: idle 6 + walk 8 frames x 5 angles: ' + log4.slice(-300));
+    for (const [an, n] of [['idle', 6], ['walk', 8]]) for (let a = 0; a < 5; a++) for (let f = 0; f < n; f++)
+      check(fs.existsSync(path.join(out2, `dude/${an}_${a}_${f}.png`)), `dude/${an}_${a}_${f}.png rendered`);
+    const d0 = PNG.sync.read(fs.readFileSync(path.join(out2, 'dude/idle_0_0.png')));
+    let feet = 0, top = d0.height;
+    for (let y = 0; y < d0.height; y++) for (let x = 0; x < d0.width; x++) if (d0.data[(y * d0.width + x) * 4 + 3] > 128) { if (y === d0.height - 1) feet++; top = Math.min(top, y); }
+    check(feet > 0, 'auto-sized frame: feet on the bottom row');
+    check(top < 12, `auto-sized frame: the model fills the frame (top row ${top})`);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 };

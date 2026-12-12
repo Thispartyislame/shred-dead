@@ -12,7 +12,8 @@ people; the characters are parodies of guitar-player *types*. Add a line here fo
 | Textures: `textures/<name>.png` (colour) | `blender/textures.py` | procedural Blender materials and text, baked from above |
 | Texture normal/roughness maps: `textures/*_n.png`, `*_r.png` | `tools/texture-normals.js` | derived from the colour textures |
 | First-person instruments: `view/` | `blender/viewmodels/` | see `art/view/README.md` |
-| Pickups, projectiles, effects, HUD icons and faces | `tools/gen-art.js` (`tools/art/`) | build-1 pixel art, still in use |
+| Pickups, projectiles, effects | `blender/models/pickups.py`, `fx.py` -> `blender/render.py` | |
+| HUD icons and faces | `tools/gen-art.js` (`tools/art/`) | build-1 pixel art, still in use |
 
 ## Outside assets (CC0)
 None yet. Planned sources if needed: Poly Haven (polyhaven.com, CC0 textures/HDRIs), ambientCG (ambientcg.com, CC0

@@ -22,19 +22,27 @@ def _block(a, f):
 
 
 def reduce(p, spec):
+    """Cycles' data passes (albedo AOV, roughness AOV, AO, emission, normal) are coverage-weighted: a pixel half
+    covered by the model holds half the value. Un-premultiply them per pixel first, then area-downscale weighted by
+    coverage, so edge pixels keep the true surface values (no dark or glossy fringe)."""
     f = int(spec['super'])
     a = np.clip(p['alpha'], 0, 1).astype(np.float32)
-    n = p['normal'].astype(np.float32)
+    inv = np.where(a > 1e-4, 1.0 / np.maximum(a, 1e-4), 0.0).astype(np.float32)
+    albedo = p['albedo'] * inv[..., None]
+    emit = p['emit'] * inv[..., None]
+    ao_pass = np.clip(p['ao'] * inv, 0, 1)
+    rough = np.clip(p['rough'] * inv, 0, 1)
+    n = p['normal'].astype(np.float32)  # direction only: normalising removes the coverage factor
     n /= np.maximum(np.linalg.norm(n, axis=-1, keepdims=True), 1e-6)
-    ao = 1 - spec.get('ao', 0.85) * (1 - np.clip(p['ao'], 0, 1))
-    col = p['albedo'] * ao[..., None] + p['emit']
+    ao = 1 - spec.get('ao', 0.85) * (1 - ao_pass)
+    col = albedo * ao[..., None] + emit
     wsum = _block(a, f).sum((1, 3))
     safe = np.maximum(wsum, 1e-6)
     n_d = _block(n * a[..., None], f).sum((1, 3))
     return {
         'alpha': wsum / (f * f),
         'color': _block(col * a[..., None], f).sum((1, 3)) / safe[..., None],
-        'rough': _block(p['rough'] * a, f).sum((1, 3)) / safe,
+        'rough': _block(rough * a, f).sum((1, 3)) / safe,
         'normal': n_d / np.maximum(np.linalg.norm(n_d, axis=-1, keepdims=True), 1e-6),
     }
 

@@ -1,7 +1,10 @@
 # Wall/floor/ceiling textures for The Sticky Floor, 256x256 per unit (art/textures/<name>.png), rendered from small
 # Blender scenes: procedural PBR materials, real geometry and real text, seen straight from above by an orthographic
-# camera. Output is albedo x ambient occlusion (+ emission for neon), like the sprites. Tiling textures are made
-# seamless by rendering a margin and cross-fading it into the opposite edge.
+# camera. Output is albedo x ambient occlusion (+ emission for neon), like the sprites. Every texture tiles by
+# construction: procedural noise/Voronoi is mapped onto a 4D torus (period exactly 1 unit), stripes/checkers/bricks use
+# whole counts per unit, and all geometry is repeated at the 8 neighbouring offsets, so edges (and the ambient
+# occlusion near them) match the opposite edge. One-off decals (stains, tape marks, graffiti) stay out of textures that
+# repeat across walls and floors.
 #   python3 blender/textures.py [name ...]        (all when no name)
 #   blender -b --python blender/textures.py -- [name ...]
 # Never overwrites a texture Steve changed (art/.placeholders.json). The _n/_r maps come from tools/texture-normals.js.
@@ -18,7 +21,6 @@ import numpy as np  # noqa: E402
 from lib import cli, imgio, kit as K, post, protect, scene as S  # noqa: E402
 
 SIZE = 256
-MARGIN = 0.125  # extra border rendered around tiling textures for the seam cross-fade
 
 
 def mat(*a, **k):
@@ -31,8 +33,7 @@ def plane(name, x0, y0, x1, y1, material, z=0.0):
 
 
 def ground(material, tile=True):
-    m = MARGIN + 0.1 if tile else 0.2
-    return plane('ground', -m, -m, 1 + m, 1 + m, material, z=0)
+    return plane('ground', -1.5, -1.5, 2.5, 2.5, material, z=0)
 
 
 def text(t, size, x, y, material, align='CENTER', z=0.004, rot=0.0, bevel=0.0):
@@ -105,11 +106,10 @@ def t_ceiling_tiles():
     for i in range(2):
         for j in range(2):
             plane('ct', i * 0.5 + 0.012, j * 0.5 + 0.012, i * 0.5 + 0.488, j * 0.5 + 0.488, tile, z=0.003)
-    K.ball('stain', (0.3, 0.68, 0.006), (0.09, 0.07, 0.001), mat('stain', '#5a4a30', rough=0.9))
 
 
 def t_checker_floor():
-    ground(mat('chk', '#d0ccc4', rough=0.25, pattern='checker', color2='#141314', scale=4.0, grime=0.3, coat=0.3))
+    ground(mat('chk', '#d0ccc4', rough=0.25, pattern='checker', color2='#141314', scale=4.0, grime=0.3, coat=0.3))  # checker scale: 2 squares per unit
 
 
 def t_carpet_sticky():
@@ -174,31 +174,22 @@ def t_poster_wall():
         K.ball('tape', (x + 0.02, y + h - 0.02, 0.012), (0.03, 0.012, 0.001), mat('tape', '#8a8478', rough=0.8), rot=(0, 0, 40))
 
 
+def _neon_band(name, colour):
+    """Black brick with one horizontal neon tube per unit: on a wall 2-4 units tall the tubes read as a trim band
+    instead of a sign stacked 3 high (a texture repeats every unit up the wall)."""
+    ground(brick_mat(name + 'b', '#242022', '#1c191b', '#121012', grime=0.45))
+    tube = K.emissive(name + '_tube', colour, 4.0)
+    K.capsule('tube', (-1.6, 0.78, 0.012), (2.6, 0.78, 0.012), 0.012, material=tube)
+    for x in (0.12, 0.62):  # tube clips
+        K.box('clip', (x, 0.78, 0.016), (0.02, 0.05, 0.01), mat('clip', '#2a2a30', rough=0.3, metal=1.0))
+
+
 def t_neon_beer():
-    ground(brick_mat('nbb', '#242022', '#1c191b', '#121012', grime=0.45), tile=False)
-    plane('back', 0.1, 0.18, 0.9, 0.86, mat('nback', '#0e0c0e', rough=0.6), z=0.002)
-    pink = K.emissive('nb_pink', '#ff2e88', 4.0)
-    gold = K.emissive('nb_gold', '#ffb000', 4.0)
-    text('BEER', 0.2, 0.5, 0.58, pink, z=0.01, bevel=0.008)
-    for x0, y0, x1, y1 in ((0.38, 0.24, 0.38, 0.5), (0.58, 0.24, 0.58, 0.5), (0.38, 0.24, 0.58, 0.24), (0.58, 0.44, 0.68, 0.44),
-                           (0.68, 0.44, 0.68, 0.3), (0.68, 0.3, 0.58, 0.3)):
-        K.capsule('mug', (x0, y0, 0.01), (x1, y1, 0.01), 0.009, material=gold)
+    _neon_band('nb', '#ff2e88')
 
 
 def t_neon_guitar():
-    ground(brick_mat('ngb', '#242022', '#1c191b', '#121012', grime=0.45), tile=False)
-    cyan = K.emissive('ng_cyan', '#20e0ff', 4.0)
-    pts = []
-    for i in range(29):
-        a = 2 * math.pi * i / 28
-        r = 0.16 + 0.04 * math.cos(2 * a)
-        pts.append((0.34 + r * math.cos(a) * 0.9, 0.3 + r * math.sin(a)))
-    for p, q in zip(pts, pts[1:]):
-        K.capsule('g', (p[0], p[1], 0.01), (q[0], q[1], 0.01), 0.008, material=cyan)
-    K.capsule('neck1', (0.43, 0.38, 0.01), (0.82, 0.86, 0.01), 0.008, material=cyan)
-    K.capsule('neck2', (0.47, 0.35, 0.01), (0.86, 0.83, 0.01), 0.008, material=cyan)
-    K.cyl('hole', (0.32, 0.3, 0.01), 0.05, 0.004, cyan)
-    K.cyl('holein', (0.32, 0.3, 0.012), 0.04, 0.004, mat('nbk', '#0e0c0e'))
+    _neon_band('ng', '#20e0ff')
 
 
 def t_curtain_red():
@@ -206,16 +197,22 @@ def t_curtain_red():
     nt = m.node_tree
     bsdf = nt.nodes.get('Principled BSDF')
     tc = nt.nodes.new('ShaderNodeTexCoord')
-    wv = nt.nodes.new('ShaderNodeTexWave')
-    wv.wave_type = 'BANDS'
-    wv.bands_direction = 'X'
-    wv.inputs['Scale'].default_value = 1.0 / (2 * math.pi) * 6 * 2 * math.pi / 6.2832  # 6 folds per unit
-    wv.inputs['Distortion'].default_value = 0.6
-    nt.links.new(tc.outputs['Object'], wv.inputs['Vector'])
+    sep = nt.nodes.new('ShaderNodeSeparateXYZ')
+    nt.links.new(tc.outputs['Object'], sep.inputs[0])
+    mul = nt.nodes.new('ShaderNodeMath')
+    mul.operation = 'MULTIPLY'
+    mul.inputs[1].default_value = 2 * math.pi * 6  # 6 folds per unit
+    nt.links.new(sep.outputs['X'], mul.inputs[0])
+    sn = nt.nodes.new('ShaderNodeMath')
+    sn.operation = 'SINE'
+    nt.links.new(mul.outputs[0], sn.inputs[0])
+    mr = nt.nodes.new('ShaderNodeMapRange')
+    mr.inputs['From Min'].default_value = -1
+    nt.links.new(sn.outputs[0], mr.inputs['Value'])
     cr = nt.nodes.new('ShaderNodeValToRGB')
     cr.color_ramp.elements[0].color = K.hexrgb('#2a0608')
     cr.color_ramp.elements[1].color = K.hexrgb('#7a161c')
-    nt.links.new(wv.outputs['Fac'], cr.inputs['Fac'])
+    nt.links.new(mr.outputs['Result'], cr.inputs['Fac'])
     nt.links.new(cr.outputs['Color'], bsdf.inputs['Base Color'])
     ground(m)
 
@@ -228,10 +225,6 @@ def t_stage_boards():
     ground(mat('boards', '#2a1e16', rough=0.6, pattern='stripes', color2='#22180f', scale=48, grime=0.5))
     for i in range(5):
         plane('seam', -0.1, i * 0.2 - 0.003, 1.1, i * 0.2 + 0.003, mat('seam', '#0e0a08'), z=0.002)
-    tape = mat('gaffer', '#d8d0b8', rough=0.8, grime=0.4)
-    K.box('x1', (0.3, 0.6, 0.004), (0.18, 0.03, 0.002), tape, rot=(0, 0, 45))
-    K.box('x2', (0.3, 0.6, 0.005), (0.18, 0.03, 0.002), tape, rot=(0, 0, -45))
-    K.box('spike', (0.72, 0.22, 0.004), (0.12, 0.025, 0.002), K.mat('spike', '#20b8d0', rough=0.6, grime=0.3), rot=(0, 0, 10))
 
 
 def t_acoustic_foam():
@@ -257,7 +250,6 @@ def t_tile_bathroom():
             c = '#2a7a70' if rng.random() < 0.08 else '#d8d4c8'
             plane('t', i / 8 + 0.006, j / 8 + 0.006, (i + 1) / 8 - 0.006, (j + 1) / 8 - 0.006,
                   mat('tile_' + c, c, rough=0.15, coat=0.6, grime=0.45), z=0.002)
-    text('ROCK', 0.06, 0.25, 0.12, mat('graf', '#7a1a2a', rough=0.6), z=0.006, rot=0.1)
 
 
 def t_floor_bathroom():
@@ -278,7 +270,6 @@ def t_stall_metal():
 
 def t_green_room_wall():
     ground(mat('gwall', '#2e4a46', rough=0.8, pattern='noise', color2='#26403c', scale=8, grime=0.5))
-    text('SHRED 4 EVA', 0.1, 0.5, 0.55, mat('gr1', '#d8d0c0', rough=0.6), z=0.006, rot=0.12)
 
 
 def t_hazard_stripe():
@@ -355,48 +346,104 @@ def t_sky_night():
         K.ball('s', (x, y, 0.01), rng.uniform(0.002, 0.005), star, segs=6, rings=4)
 
 
-TILES = {'brick_black', 'alley_brick', 'cinder_block', 'concrete', 'asphalt', 'ceiling_black', 'ceiling_tiles', 'checker_floor',
-         'carpet_sticky', 'bar_top', 'curtain_red', 'stage_skirt', 'stage_boards', 'acoustic_foam', 'tile_bathroom',
-         'floor_bathroom', 'green_room_wall', 'hazard_stripe', 'sky_night'}
 BUILDERS = {k[2:]: v for k, v in globals().items() if k.startswith('t_')}
 ALPHA = {'glass_window': 0.45}  # semi-transparent panes
+
+
+def _torus(nt, freq):
+    """Node outputs (vector, w) mapping object x, y onto a 4D torus: noise along it repeats every unit exactly and
+    has about `freq` features per unit (like Scale=freq on plain coordinates)."""
+    R = freq / (2 * math.pi)
+    tc = nt.nodes.new('ShaderNodeTexCoord')
+    sep = nt.nodes.new('ShaderNodeSeparateXYZ')
+    nt.links.new(tc.outputs['Object'], sep.inputs[0])
+    outs = []
+    for axis in ('X', 'Y'):
+        ang = nt.nodes.new('ShaderNodeMath')
+        ang.operation = 'MULTIPLY'
+        ang.inputs[1].default_value = 2 * math.pi
+        nt.links.new(sep.outputs[axis], ang.inputs[0])
+        for op in ('COSINE', 'SINE'):
+            t = nt.nodes.new('ShaderNodeMath')
+            t.operation = op
+            nt.links.new(ang.outputs[0], t.inputs[0])
+            m = nt.nodes.new('ShaderNodeMath')
+            m.operation = 'MULTIPLY'
+            m.inputs[1].default_value = R
+            nt.links.new(t.outputs[0], m.inputs[0])
+            outs.append(m.outputs[0])
+    comb = nt.nodes.new('ShaderNodeCombineXYZ')
+    for i in range(3):
+        nt.links.new(outs[i], comb.inputs[i])
+    return comb.outputs[0], outs[3]
+
+
+def make_periodic():
+    """Every Noise/Voronoi texture in the scene: read its effective frequency (its Scale x the uniform scale of a
+    Mapping node in front of it), then feed it 4D torus coordinates instead, so it tiles with period 1."""
+    for m in bpy.data.materials:
+        if not m.use_nodes:
+            continue
+        nt = m.node_tree
+        for node in list(nt.nodes):
+            if node.type not in ('TEX_NOISE', 'TEX_VORONOI'):
+                continue
+            freq = node.inputs['Scale'].default_value
+            vin = node.inputs['Vector']
+            if vin.is_linked and vin.links[0].from_node.type == 'MAPPING':
+                freq *= vin.links[0].from_node.inputs['Scale'].default_value[0]
+            if node.type == 'TEX_NOISE':
+                node.noise_dimensions = '4D'
+            else:
+                node.voronoi_dimensions = '4D'
+            vec, w = _torus(nt, freq)
+            for l in list(vin.links):
+                nt.links.remove(l)
+            nt.links.new(vec, vin)
+            nt.links.new(w, node.inputs['W'])
+            node.inputs['Scale'].default_value = 1.0
+
+
+def wrap_geometry():
+    """Repeat every object except the ground at the 8 neighbouring unit offsets (linked copies)."""
+    obs = [o for o in bpy.context.scene.objects if o.name != 'ground' and o.type in ('MESH', 'FONT', 'CURVE')]
+    for o in obs:
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                if dx == 0 and dy == 0:
+                    continue
+                c = o.copy()
+                c.location = (o.location[0] + dx, o.location[1] + dy, o.location[2])
+                K.link(c)
 
 
 def render(name):
     K.reset()
     BUILDERS[name]()
+    make_periodic()
+    wrap_geometry()
     sc = bpy.context.scene
-    tile = name in TILES
-    span = 1 + 2 * MARGIN if tile else 1.0
-    spec = dict(S.DEFAULT_SPEC, frame=[int(round(SIZE * span))] * 2, ppu=SIZE, super=2, angles=1, samples=16, ao=0.7, ao_distance=0.05)
+    spec = dict(S.DEFAULT_SPEC, frame=[SIZE, SIZE], ppu=SIZE, super=2, angles=1, samples=16, ao=0.7, ao_distance=0.05)
     S.setup_render(sc, spec)
     S.inject_aovs()
     cam = S.camera(sc, spec)
     cam.location = (0.5, 0.5, 5.0)
     cam.rotation_euler = (0, 0, 0)
-    rot = cam.matrix_world.to_3x3()
-    p = S.render_passes(sc, rot)
-    px = post.reduce(p, spec)
-    col = post.srgb(px['color'])
-    if tile:  # cross-fade the margins into the opposite edges: seamless both ways
-        m = int(round(SIZE * MARGIN))
-        img = col
-        core = img[m:m + SIZE, m:m + SIZE].copy()
-        w = (np.arange(m) / m)[:, None]
-        # left edge (columns 0..m) <- blend with what lies just past the right edge
-        right = img[m:m + SIZE, m + SIZE:m + SIZE + m]
-        core[:, :m] = core[:, :m] * w.T[..., None] + right * (1 - w.T[..., None])
-        img2 = img.copy()
-        img2[m:m + SIZE, m:m + SIZE] = core
-        bottom = img2[m + SIZE:m + SIZE + m, m:m + SIZE]
-        top = core[:m, :]
-        core[:m, :] = top * w[..., None] + bottom * (1 - w[..., None])
-        col = core
+    p = S.render_passes(sc, cam.matrix_world.to_3x3())
+    col = post.srgb(post.reduce(p, spec)['color'])
     out = np.zeros((SIZE, SIZE, 4), np.uint8)
     out[..., :3] = np.round(np.clip(col, 0, 1) * 255)
     out[..., 3] = int(255 * ALPHA.get(name, 1.0))
-    # image rows: the render's top row is +y (up the wall / north)
-    return out
+    return out  # image rows: the top row is +y (up the wall / north)
+
+
+def seam_report(img):
+    """Edge-vs-interior mismatch: mean |difference| across the wrap seam relative to neighbouring rows/columns."""
+    f = img[..., :3].astype(np.float32)
+    seam = (np.abs(f[:, 0] - f[:, -1]).mean() + np.abs(f[0] - f[-1]).mean()) / 2
+    inner = (np.abs(f[:, 1:] - f[:, :-1]).mean() + np.abs(f[1:] - f[:-1]).mean()) / 2
+    edge = np.concatenate([f[:8].ravel(), f[-8:].ravel(), f[:, :8].ravel(), f[:, -8:].ravel()]).mean()
+    return seam / max(inner, 1e-3), edge / max(f.mean(), 1e-3)
 
 
 def main():
@@ -406,7 +453,8 @@ def main():
     for n in names:
         img = render(n)
         ok = w.write(os.path.join(cli.ART, 'textures', n + '.png'), imgio.png_bytes(img))
-        print('  %s%s' % (n, '' if ok else ' (hand-made, kept)'))
+        sr, er = seam_report(img)
+        print('  %s%s  seam %.2f x neighbour step, edge brightness %.2f x mean' % (n, '' if ok else ' (hand-made, kept)', sr, er))
     w.commit()
     print('next: node tools/texture-normals.js (normal + roughness maps), node tools/pack-assets.js')
 

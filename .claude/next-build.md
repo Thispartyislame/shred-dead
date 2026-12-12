@@ -1,6 +1,6 @@
 # Next /build: build 2 — better graphics with Blender
 
-Status: **in progress** (2026-12-11).
+Status: **built 2026-12-12, waiting for Steve's playtest** (see CLAUDE.md "Build history"). Next: build 3 (campaign systems, design/campaign.md).
 
 ## What the user asked for (their words, lightly tidied)
 

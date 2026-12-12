@@ -282,13 +282,13 @@ def strummer_actions(rig, walk_style='strut', att=None, pain=None, death=None, d
 
 # ================================================================== Grunge Zombie
 def grunge():
-    d = RB.dims(0.95, build=1.0)
+    d = RB.dims(0.95, build=1.12)
     r = d['head']
-    skin = K.mat('zombie_skin', '#9cb878', rough=0.6, ss=0.12, pattern='noise', color2='#7e9a5c', scale=18, rough_var=0.15)
-    flannel = K.mat('flannel', '#c8392e', rough=0.85, pattern='plaid', color2='#4a1612', scale=22, bump=0.3, bump_scale=400, grime=0.25)
+    skin = K.mat('zombie_skin', '#b4d08a', rough=0.6, ss=0.12, pattern='noise', color2='#9ab874', scale=18, rough_var=0.15)
+    flannel = K.mat('flannel', '#e8584a', rough=0.85, pattern='plaid', color2='#f0d8c8', scale=14, bump=0.3, bump_scale=400, grime=0.15)
     m = {'skin': skin, 'shirt': flannel, 'sleeve': flannel,
-         'tee': K.mat('tee_grey', '#8a8a96', rough=0.9, bump=0.2, bump_scale=500, grime=0.3),
-         'pants': K.mat('jeans', '#5b7fb8', rough=0.85, pattern='noise', color2='#46689c', scale=30, bump=0.35, bump_scale=500, grime=0.3),
+         'tee': K.mat('tee_grey', '#b8b8c4', rough=0.9, bump=0.2, bump_scale=500, grime=0.2),
+         'pants': K.mat('jeans', '#86a8dc', rough=0.85, pattern='noise', color2='#6e92c8', scale=30, bump=0.35, bump_scale=500, grime=0.2),
          'boot': K.mat('sneaker', '#d8d4dc', rough=0.7, grime=0.45),
          'iris': K.mat('zombie_iris', '#c8c860', rough=0.2), 'lips': K.mat('zombie_lips', '#4a5a3a', rough=0.5)}
     gbody = K.mat('grunge_guitar', '#3ab89c', rough=0.2, coat=0.6, grime=0.45, rough_var=0.2)
@@ -308,12 +308,12 @@ def grunge():
         R.attach(K.ball('rip.' + s, j['knee' + s] + V((0, -0.042, 0)), (0.026, 0.01, 0.018), skin), rig, 'shin.' + s)
     # knit beanie and long greasy hair falling past the shoulders, one lock over the face
     h = j['head']
-    hair = K.mat('grunge_hair', '#6e4a28', rough=0.5, rough_var=0.15)
-    RB.hair(rig, j, d, hair, 'long', guides=200, per=8, curl=0.02, length=0.3, front_cut=0.45, cover=(-0.6, 0.6),
+    hair = K.mat('grunge_hair', '#a8783e', rough=0.5, rough_var=0.15)
+    RB.hair(rig, j, d, hair, 'long', guides=240, per=9, curl=0.02, length=0.36, front_cut=0.45, cover=(-0.6, 0.6), radius=0.0028, scale=1.08,
             deflect=[(j['shL'] + V((0, 0.01, 0.01)), 0.06), (j['shR'] + V((0, 0.01, 0.01)), 0.06), (j['chest'] + V((0, 0.02, 0.06)), 0.1)])
-    beanie = K.mat('beanie', '#34466e', rough=0.95, pattern='stripes', color2='#2a3858', scale=160, bump=0.4, bump_scale=300, grime=0.2)
-    R.attach(K.ball('beanie', h + V((0, 0.004, r * 0.45)), (r * 0.9, r * 1.0, r * 0.78), beanie), rig, 'head')
-    R.attach(K.cyl('beanie_cuff', h + V((0, 0.004, r * 0.28)), r * 0.93, r * 0.4, beanie, segs=24), rig, 'head')
+    beanie = K.mat('beanie', '#5a78c0', rough=0.95, pattern='stripes', color2='#4a66a8', scale=160, bump=0.4, bump_scale=300, grime=0.1)
+    R.attach(K.ball('beanie', h + V((0, 0.01, r * 0.55)), (r * 1.0, r * 1.08, r * 1.0), beanie), rig, 'head')  # slouchy, bigger hook
+    R.attach(K.cyl('beanie_cuff', h + V((0, 0.004, r * 0.3)), r * 0.98, r * 0.42, beanie, segs=24), rig, 'head')
     fx = fx_bone(rig)
     puddle(rig, fx, '#6a9a3a', 'slime', 1.5, z=0.05)
     R.attach(K.ball('fbeanie', V((0.02, 0, r * 0.9)), (r * 0.9, r * 1.0, r * 0.75), beanie), rig, fx)
@@ -350,10 +350,10 @@ def grunge():
 
 # ================================================================== Blues Ghoul
 def blues():
-    d = RB.dims(0.97, build=0.95)
+    d = RB.dims(0.97, build=1.08)
     r = d['head']
-    skin = K.mat('ghoul_skin', '#8aa8d0', rough=0.5, ss=0.18, rough_var=0.1)
-    suit = K.mat('blues_suit', '#3e3456', rough=0.6, pattern='stripes', color2='#5a4e78', scale=55, bump=0.2, bump_scale=600, grime=0.15)
+    skin = K.mat('ghoul_skin', '#a8c8f0', rough=0.5, ss=0.18, rough_var=0.1)
+    suit = K.mat('blues_suit', '#6a5a9c', rough=0.6, pattern='stripes', color2='#a898d0', scale=40, bump=0.2, bump_scale=600, grime=0.15)
     m = {'skin': skin, 'shirt': suit, 'sleeve': suit, 'pants': suit,
          'shirtfront': K.mat('white_shirt', '#e2ded6', rough=0.6, bump=0.1),
          'boot': K.mat('spats', '#ece8e0', rough=0.35, grime=0.15),
@@ -376,10 +376,10 @@ def blues():
     for s in 'LR':
         R.attach(K.ball('toecap.' + s, j['ankle' + s] + V((0, -0.075, -0.018)), (0.034, 0.035, 0.022), K.mat('shoe_black', '#141216', rough=0.15, coat=0.6)), rig, 'foot.' + s)
     h = j['head']
-    felt = K.mat('fedora', '#24202c', rough=0.75, bump=0.2, bump_scale=500, grime=0.15)
+    felt = K.mat('fedora', '#3a3448', rough=0.75, bump=0.2, bump_scale=500, grime=0.15)
     band = K.mat('hat_band', '#a82024', rough=0.5)
     hat = extra_bone(rig, 'hat', h + V((0, 0, r * 0.75)), h + V((0, 0, 0.2)), 'head')
-    fedora(rig, hat, h + V((0, 0, r * 0.62)), felt, band, scale=r / 0.1 * 0.95)
+    fedora(rig, hat, h + V((0, 0, r * 0.62)), felt, band, scale=r / 0.1 * 1.15)  # oversized: the silhouette hook
     R.attach(K.ball('tear', h + V((r * 0.36, -r * 0.8, -r * 0.15)), (0.005, 0.004, 0.008), K.mat('tear', '#d0f0ff', rough=0.02, coat=1.0)), rig, 'head')
     fx = fx_bone(rig)
     puddle(rig, fx, '#3a5a98', 'blue_puddle', 1.0, z=0.035)
@@ -568,17 +568,17 @@ def lefty():
 
 # ================================================================== the band: drummer and bassist
 def drummer():
-    d = RB.dims(0.95, build=1.1)
+    d = RB.dims(0.95, build=1.2)
     r = d['head']
-    skin = K.mat('drummer_skin', '#d09a78', rough=0.45, ss=0.15, rough_var=0.1)
-    tank = K.mat('tank_black', '#1e1c22', rough=0.8, bump=0.2, bump_scale=500, grime=0.15)
-    m = {'skin': skin, 'shirt': tank, 'pants': K.mat('drummer_jeans', '#38507a', rough=0.85, bump=0.3, bump_scale=500, grime=0.2),
+    skin = K.mat('drummer_skin', '#e0ae8a', rough=0.45, ss=0.15, rough_var=0.1)
+    tank = K.mat('tank_white', '#dcd8d0', rough=0.8, bump=0.2, bump_scale=500, grime=0.25)  # light vest: reads on the dark riser
+    m = {'skin': skin, 'shirt': tank, 'pants': K.mat('drummer_jeans', '#6a8ac0', rough=0.85, bump=0.3, bump_scale=500, grime=0.2),
          'boot': K.mat('drummer_shoes', '#2a2a30', rough=0.6, grime=0.3)}
     rig, j = H.make_rig(d)
     RB.body(rig, j, d, m, outfit(j, d, shirt='shirt', sleeve='skin', boot_top=j['ankleL'].z + 0.02))
     RB.head(rig, j, d, m, open_mouth=0.4)
     h = j['head']
-    hair = K.mat('drummer_hair', '#3a2210', rough=0.5)
+    hair = K.mat('drummer_hair', '#8a5a30', rough=0.5)
     RB.hair(rig, j, d, hair, 'long', guides=150, per=7, length=0.2, curl=0.03, front_cut=0.35, cover=(-0.5, 1.0),
             deflect=[(j['shL'], 0.055), (j['shR'], 0.055)])
     R.attach(K.cyl('headband', h + V((0, 0, r * 0.4)), r * 0.86, r * 0.3, K.mat('headband_red', '#b02024', rough=0.7, bump=0.2)), rig, 'head')
@@ -611,13 +611,13 @@ def drummer():
 
 
 def bassist():
-    d = RB.dims(0.96, build=1.05)
+    d = RB.dims(0.96, build=1.15)
     r = d['head']
-    skin = K.mat('bassist_skin', '#b88060', rough=0.45, ss=0.15, rough_var=0.1)
-    tee = K.mat('teal_tee', '#2a7a70', rough=0.85, bump=0.2, bump_scale=500, grime=0.2)
-    m = {'skin': skin, 'shirt': tee, 'sleeve': tee, 'pants': K.mat('bassist_pants', '#3e3e48', rough=0.8, bump=0.3, bump_scale=500, grime=0.2),
+    skin = K.mat('bassist_skin', '#d09a78', rough=0.45, ss=0.15, rough_var=0.1)
+    tee = K.mat('teal_tee', '#40b4a4', rough=0.85, bump=0.2, bump_scale=500, grime=0.2)
+    m = {'skin': skin, 'shirt': tee, 'sleeve': tee, 'pants': K.mat('bassist_pants', '#7a7a8a', rough=0.8, bump=0.3, bump_scale=500, grime=0.2),
          'boot': K.mat('bassist_shoes', '#8a2020', rough=0.5, grime=0.3)}
-    bass = K.mat('bass_black', '#141418', rough=0.1, coat=1.0, grime=0.1)
+    bass = K.mat('bass_sunburst', '#c0601c', rough=0.1, coat=1.0, pattern='burst', colors=['#f8c050', '#e08030', '#a03818', '#5a1c0a'])
     gobs, gi = H.guitar('bass', 'bass', bass, at=(-0.03, -0.11, 0.47), ang=24, neck_len=0.55, guard=K.mat('bass_guard', '#5a1212', coat=0.5))
     rig, j = H.make_rig(d, {'at': gi['at'], 'dir': gi['dir'], 'handL': gi['fret'], 'handR': gi['pick']})
     RB.body(rig, j, d, m, outfit(j, d, shirt='shirt', sleeve='shirt', fore='skin', boot_top=j['ankleL'].z + 0.02))
@@ -625,8 +625,8 @@ def bassist():
     for g in gobs:
         R.attach(g, rig, 'guitar')
     h = j['head']
-    red = K.mat('beanie_red', '#a02424', rough=0.95, pattern='stripes', color2='#801a1a', scale=160, bump=0.4, bump_scale=300)
-    R.attach(K.ball('beanie', h + V((0, 0.004, r * 0.45)), (r * 0.9, r * 1.0, r * 0.8), red), rig, 'head')
+    red = K.mat('beanie_red', '#d83a30', rough=0.95, pattern='stripes', color2='#b82a24', scale=160, bump=0.4, bump_scale=300)
+    R.attach(K.ball('beanie', h + V((0, 0.01, r * 0.55)), (r * 1.0, r * 1.08, r * 1.0), red), rig, 'head')
     R.attach(K.cyl('cuff', h + V((0, 0.004, r * 0.28)), r * 0.93, r * 0.4, red, segs=24), rig, 'head')
     RB.hair(rig, j, d, K.mat('beard', '#3a2210', rough=0.55), 'beard', guides=120, per=6, length=0.05, scalp=False)
     char_spec()

@@ -226,7 +226,7 @@ bathroom stall, above the stage on the lighting rig).
 
 ## Roadmap
 1. DONE (build 1, 2026-12-11): Level 1 "The Gig" vertical slice (see "Build history").
-2. IN PROGRESS (build 2): Blender art pipeline, then (mid-build, Steve's call) the move to HD realistic rendering
+2. DONE pending Steve's playtest (build 2): Blender art pipeline, then (mid-build, Steve's call) the move to HD realistic rendering
    from the Parole or Perish art bible: HDR lighting, AgX, bloom, PBR (normal + roughness), 1280x720, smooth
    filtering, realistic pre-rendered characters (see `.claude/next-build.md`).
 3. Steve's plan: **multi-level game with a story mode, classes and skill trees** (see "Classes and skill tree"). Levels 2+ (ideas: record store, music
@@ -263,6 +263,21 @@ bathroom stall, above the stage on the lighting rig).
   (`js/ui/layout.js`). Death/end screens ignore input for 1 s.
 - Tests: 16 files; bots play the level in Node and in the browser, and a dodging non-god bot beats the boss with
   each weapon (`tests/combat-boss.js`).
+
+**Build 2: Blender + HD realistic (2026-12-11/12).** Mid-build direction change to Steve's Parole or Perish art bible.
+- World: Blender pipeline (`blender/`): realistic procedural characters (`models/realbody.py`, curve hair), props,
+  pickups, HD fx, 33 seamless 256 px textures (`blender/textures.py`, torus-periodic noise + wrapped geometry); post
+  un-premultiplies Cycles data passes (no edge fringe); `infer_spec` renders Steve's MPFB2/Mixamo .blend files
+  (tested with a fixture rig). Packer writes PC + lite packs (WebP, lossless normals), ~319 MB / ~82 MB GPU.
+- View models: realistic PBR instruments seen from the player's eyes, 1280 reference coords, neck below y~540.
+- Texture normals from known layouts (bricks/grids/lines), not luminance; `--audit` reports steepness.
+- Engine: 1280x720, HDR RGBA16F + MSAA, AgX, bloom, GGX roughness specular, specular AA, mipmaps (none on view),
+  RG8 normals, energy-balanced sprite lighting + character rim/lift (value rule), view-model pass, mobile split
+  (SD.device, touch stick/look/buttons, drag-from-fire aiming, touch-only aim assist, lite tier).
+- Audio/HUD: metal band in Drop C with breakdowns, tabs export, HD HUD (Anton OFL), `mobile.html`, per-run reset.
+- Combat: hitboxes match the HD sprites, harder waves (one Encore per run), attack anims timed to wind-ups.
+- Tests: 23 files, PC + mobile profiles. Reviewed by review-combat and review-world (both rounds fixed);
+  review-engine and review-audio-hud not yet run on build 2.
 
 ## Working with agents
 Specialist builders in `.claude/agents` own areas and edit only their own files:
