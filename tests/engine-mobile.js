@@ -100,6 +100,25 @@ module.exports = async function () {
     });
     console.log('  engine-mobile fire: ' + JSON.stringify(fire));
     check(fire.shots >= 1 && fire.mojo > 0 && fire.lit && Math.abs(fire.turned) < 1e-9 && !fire.still, 'fire button ' + JSON.stringify(fire));
+    // touches on DOM UI (not the game canvas) are left alone: no action, not cancelled (so buttons get their click)
+    const dom = await P.evaluate(() => {
+      const el = document.createElement('button'); el.style.cssText = 'position:fixed;left:10px;top:10px;width:80px;height:40px;z-index:99'; document.body.appendChild(el);
+      const B = SD.input.touchButtons.find(b => b.id === 'fire'), p = TT.at(B.x, B.y);
+      const t = new Touch({ identifier: 9, target: el, clientX: p.x, clientY: p.y });
+      const ev = new TouchEvent('touchstart', { changedTouches: [t], touches: [t], bubbles: true, cancelable: true });
+      el.dispatchEvent(ev);
+      SD.debug.step(17);
+      const out = { prevented: ev.defaultPrevented, fire: SD.input.down('fire') };
+      el.dispatchEvent(new TouchEvent('touchend', { changedTouches: [t], touches: [], bubbles: true, cancelable: true }));
+      el.remove();
+      // touch look speed is saved with the settings (mobile key)
+      const keep = SD.settings.touchSensitivity; SD.settings.touchSensitivity = 2.5; SD.saveSettings();
+      out.saved = SD.loadSettings().touchSensitivity; SD.settings.touchSensitivity = keep; SD.saveSettings();
+      return out;
+    });
+    console.log('  engine-mobile DOM touch: ' + JSON.stringify(dom));
+    check(!dom.prevented && !dom.fire, 'a touch on DOM UI must not be game input: ' + JSON.stringify(dom));
+    check(dom.saved === 2.5, 'touchSensitivity should survive a reload: ' + JSON.stringify(dom));
     await save(P, 'b2-mobile-play');
 
     // lite pack: half-size pages with `ref` = the PC page size keep every sprite where it was

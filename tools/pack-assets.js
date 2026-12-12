@@ -13,9 +13,9 @@
 // the colour's shape (flat/0.8 where it has nothing) with a warning. Identical frames are stored once.
 // Colour is straight alpha (soft edges kept). Pages are WebP (sharp): colour lossy q90 with exact alpha, normals
 // near-lossless, roughness lossy; PNG if sharp is missing. Atlas pages are at most 2048x2048 and all pages of one atlas
-// share one size (TEXTURE_2D_ARRAY): `pageSize` [w, h] is that size in region pixels. Regions are identical in both
-// packs (PC pixels): the lite pages are exactly half of pageSize (frames sit on even pixels with even sizes), so UVs
-// are region / pageSize in both, and sprite sizes in the world do not change.
+// share one size (TEXTURE_2D_ARRAY): `ref` [w, h] is that size in region pixels; frames have a 16 px gutter. Regions are identical in both
+// packs (PC pixels): the lite pages are exactly half of ref (frames sit on even pixels with even sizes), so UVs
+// are region / ref in both, and sprite sizes in the world do not change.
 // Sprite frames are cropped (empty rows from the top, empty columns equally from both sides: the feet stay at the
 // bottom centre); `centered` sprites (projectiles, fx) are not cropped; view frames are cropped on all sides and
 // sx/sy moved to match (negative values pass through). Your PNGs in art/ are never modified.
@@ -32,7 +32,7 @@ const ROOT = path.resolve(__dirname, '..');
 const ART = path.join(ROOT, 'art');
 const OUT = path.join(ROOT, 'js', 'gen', 'assets.js');
 const OUT_LITE = path.join(ROOT, 'js', 'gen', 'assets-lite.js');
-const MAX = 2048, PAD = 2, TEX = 256;
+const MAX = 2048, PAD = 16, TEX = 256; // PAD: gutter between frames (mipmaps sample that far)
 const FLAT = [128, 128, 255], ROUGH = [204, 204, 204];
 const BUDGET = { pc: { gpu: 384, disk: 60 }, lite: { gpu: 128, disk: 20 } };
 const MB = 1024 * 1024;
@@ -311,9 +311,12 @@ function packSounds() {
 }
 
 // ---- one pack: scale 1 = PC, 0.5 = lite (pages halved, regions unchanged) ----
-function gpuBytes(w, h) { return w * h * 4 * 4 / 3; } // RGBA8 + mipmaps
-async function encodeAtlas(packed, scale) {
-  const out = { pages: [], normals: [], rough: [], pageSize: [packed.stats.w, packed.stats.h], regions: {} };
+// GPU memory the way the engine allocates it: colour RGBA8, normals RG8, roughness R8; mipmaps (x4/3) on sprites and
+// textures, none on the view pages; plus its render targets (measured by dev-engine at 1280x720: ~50 MB PC, less on lite)
+const BYTES = { color: 4, normal: 2, rough: 1 }, TARGETS = { pc: 50, lite: 15 };
+function gpuBytes(w, h, ch, mips) { return w * h * (ch || 4) * (mips === false ? 1 : 4 / 3); }
+async function encodeAtlas(packed, scale, mips) {
+  const out = { pages: [], normals: [], rough: [], ref: [packed.stats.w, packed.stats.h], regions: {} };
   const anyN = packed.pages.some(p => p.hasN), anyR = packed.pages.some(p => p.hasR);
   for (const pg of packed.pages) {
     const sh = (img, kind) => (scale < 1 ? half(img, kind) : img);
@@ -322,8 +325,8 @@ async function encodeAtlas(packed, scale) {
     out.rough.push(pg.hasR ? await encode(sh(pg.rgh, 'rough'), 'rough') : null);
   }
   // the engine keeps one array per map for all pages, so a normal/rough array exists if any page has one
-  const one = gpuBytes(packed.stats.w * scale, packed.stats.h * scale) * packed.pages.length;
-  out.gpu = one * (1 + (anyN ? 1 : 0) + (anyR ? 1 : 0));
+  const one = gpuBytes(packed.stats.w * scale, packed.stats.h * scale, 1, mips) * packed.pages.length;
+  out.gpu = one * (BYTES.color + (anyN ? BYTES.normal : 0) + (anyR ? BYTES.rough : 0));
   for (const [k, r] of Object.entries(packed.regions)) out.regions[k] = Object.assign({}, r);
   return out;
 }
@@ -334,20 +337,20 @@ async function buildPack(scale, P) {
   const S = lite ? TEX / 2 : TEX;
   const textures = { size: S, names: T.names, image: await encode(sh(T.col, 'color'), 'color'),
     normals: await encode(sh(T.nrm, 'normal'), 'normal'), rough: T.rgh ? await encode(sh(T.rgh, 'rough'), 'rough') : null };
-  let gpu = gpuBytes(S, S * Math.max(1, T.names.length)) * (T.rgh ? 3 : 2);
-  const sp = await encodeAtlas(P.sprites, scale), vw = await encodeAtlas(P.view, scale);
+  let gpu = gpuBytes(S, S * Math.max(1, T.names.length), 1) * (BYTES.color + BYTES.normal + (T.rgh ? BYTES.rough : 0));
+  const sp = await encodeAtlas(P.sprites, scale, true), vw = await encodeAtlas(P.view, scale, false);
   gpu += sp.gpu + vw.gpu;
   for (const k of Object.keys(vw.regions)) Object.assign(vw.regions[k], P.viewFrames.place(k));
   const hudPng = P.hud.pages[0] ? P.hud.pages[0].col : blank(2, 2); // HUD stays full size (it is tiny)
   const hud = { image: await encode(hudPng, 'color'), regions: {} };
   for (const [k, r] of Object.entries(P.hud.regions)) hud.regions[k] = { x: r.x, y: r.y, w: r.w, h: r.h };
   gpu += gpuBytes(hudPng.width, hudPng.height);
-  const clean = a => ({ pages: a.pages, normals: a.normals, rough: a.rough, pageSize: a.pageSize, regions: a.regions });
+  const clean = a => ({ pages: a.pages, normals: a.normals, rough: a.rough, ref: a.ref, regions: a.regions });
   const assets = { tier: lite ? 'lite' : 'high', textures, sprites: clean(sp), view: clean(vw), hud, sounds: P.sounds };
   const body = '// GENERATED by tools/pack-assets.js from art/ and audio/; never edit by hand.\n' +
-    (lite ? '// Mobile pack (mobile.html): every atlas page at half size; regions are in pageSize pixels like the PC pack.\n' : '') +
+    (lite ? '// Mobile pack (mobile.html): every atlas page at half size; regions are in ref pixels like the PC pack.\n' : '') +
     'var SD = window.SD || {};\nSD.ASSETS = ' + JSON.stringify(assets) + ';\n';
-  return { body, gpu };
+  return { body, gpu, parts: { sprites: sp.gpu, view: vw.gpu } };
 }
 
 async function main() {
@@ -370,10 +373,10 @@ async function main() {
   console.log(`encoding: ${sharp ? 'WebP (sharp)' : 'PNG (npm install sharp for WebP)'}`);
   const report = {};
   for (const [name, t, file] of [['pc', pc, OUT], ['lite', lite, OUT_LITE]]) {
-    const disk = t.body.length / MB, gpu = t.gpu / MB, b = BUDGET[name];
-    report[name] = { disk, gpu };
+    const atl = t.gpu / MB, gpu = atl + TARGETS[name], disk = t.body.length / MB, b = BUDGET[name];
+    report[name] = { disk, gpu, atlases: atl, sprites: t.parts.sprites / MB, view: t.parts.view / MB, targets: TARGETS[name] };
     const over = (gpu > b.gpu ? ` OVER the ${b.gpu} MB GPU budget` : '') + (disk > b.disk ? ` OVER the ${b.disk} MB download budget` : '');
-    console.log(`${name.padEnd(5)} ${path.relative(ROOT, file)}: ${disk.toFixed(1)} MB download (budget ${b.disk}), ~${Math.round(gpu)} MB GPU with mipmaps (budget ${b.gpu})${over}`);
+    console.log(`${name.padEnd(5)} ${path.relative(ROOT, file)}: ${disk.toFixed(1)} MB download (budget ${b.disk}), ~${Math.round(gpu)} MB GPU (atlases ${Math.round(atl)}: sprites ${Math.round(t.parts.sprites / MB)}, view ${Math.round(t.parts.view / MB)}; + ~${TARGETS[name]} render targets; budget ${b.gpu})${over}`);
     if (over) warn(`${name} pack${over}: cut animation frames first, resolution last (see art/README.md)`);
   }
   fs.writeFileSync(path.join(ROOT, 'js', 'gen', 'assets-report.json'), JSON.stringify(report, null, 1) + '\n');

@@ -70,7 +70,7 @@ SD.defaultSettings = function () {
   };
   for (var i = 1; i <= 9; i++) keys['weapon' + i] = ['Digit' + i];
   // the mobile app (lite tier) starts at half resolution; the PC default is never changed by it (C10)
-  return { sensitivity: 1, invertY: false, fov: 90, resScale: SD.device.tier === 'lite' ? 0.5 : 1, volume: { master: 0.8, music: 0.7, sfx: 0.9 }, keys: keys };
+  return { sensitivity: 1, touchSensitivity: 1, invertY: false, fov: 90, resScale: SD.device.tier === 'lite' ? 0.5 : 1, volume: { master: 0.8, music: 0.7, sfx: 0.9 }, keys: keys };
 };
 
 // PC and mobile app keep separate saved settings, so the phone's choices never change the PC game.
@@ -79,7 +79,7 @@ SD.loadSettings = function () {
   var s = SD.defaultSettings(), saved = null;
   try { saved = JSON.parse(localStorage.getItem(SD.settingsKey) || 'null'); } catch (e) { saved = null; }
   if (saved && typeof saved === 'object') {
-    ['sensitivity', 'invertY', 'fov', 'resScale'].forEach(function (k) { if (saved[k] != null) s[k] = saved[k]; });
+    ['sensitivity', 'touchSensitivity', 'invertY', 'fov', 'resScale'].forEach(function (k) { if (saved[k] != null) s[k] = saved[k]; });
     if (saved.volume) for (var v in s.volume) if (typeof saved.volume[v] === 'number') s.volume[v] = saved.volume[v];
     if (saved.keys) for (var a in s.keys) if (Array.isArray(saved.keys[a])) s.keys[a] = saved.keys[a].slice();
   }
@@ -226,14 +226,23 @@ SD.saveSettings = function () {
     touchHeld.run = len > R * 0.92;
     ['forward', 'back', 'left', 'right', 'run'].forEach(function (a) { if (touchHeld[a] && !st.on[a]) touchHit[a] = true; st.on[a] = touchHeld[a]; });
   }
+  // Only touches that land on the game view (#view / #hud canvases, or nothing in particular) are game input; touches on
+  // DOM UI (pause button, menus, links) keep their normal events.
+  function onGameSurface(t) {
+    var el = t.target;
+    return !el || el === document || el === document.body || el === document.documentElement || el.id === 'view' || el.id === 'hud';
+  }
   function onTouch(e) {
     if (!SD.device.touch) return;
     lastTouch = performance.now();
+    var game = false;
     var b = viewBox(), list = e.changedTouches, active = SD.game && SD.game.state === 'playing' && !SD.paused;
     for (var i = 0; i < list.length; i++) {
       var t = list[i], id = t.identifier, p = norm(t, b), T = touches[id];
+      if (T) game = true;
       if (e.type === 'touchstart') {
-        if (!active) continue;   // menus get their taps (ui)
+        if (!active || !onGameSurface(t)) continue;   // menus and DOM buttons get their taps (ui)
+        game = true;
         var B = buttonAt(p, b);
         if (B) { touches[id] = { kind: 'button', b: B }; touchHeld[B.action] = true; touchHit[B.action] = true; input.touchState.buttons[B.id] = true; }
         else if (p.x < 0.5 && !input.touchState.stick) { touches[id] = { kind: 'stick' }; input.touchState.stick = { x0: p.x, y0: p.y, x: p.x, y: p.y, on: {} }; }
@@ -256,7 +265,7 @@ SD.saveSettings = function () {
         delete touches[id];
       }
     }
-    if (active && e.cancelable && e.type !== 'touchend') e.preventDefault();   // no scrolling / zooming while playing
+    if (game && active && e.cancelable && e.type !== 'touchend') e.preventDefault();   // no scrolling / zooming on the game view
   }
   ['touchstart', 'touchmove', 'touchend', 'touchcancel'].forEach(function (n) { window.addEventListener(n, onTouch, { passive: false }); });
 })();

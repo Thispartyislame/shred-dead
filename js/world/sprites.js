@@ -1,6 +1,6 @@
 // Sprite definitions (contract C6): SD.SPRITES[name] = { size:[w,h], scale, angles, anims:{name:{frames,fps,loop}}, fullbright? }
 // Art lives in art/sprites/<name>/<anim>_<angle>_<frame>.png (+ optional _n.png normal map) and is packed into
-// SD.ASSETS.sprites (pages + normal + roughness pages) by tools/pack-assets.js. Characters (160 px per unit) and props
+// SD.ASSETS.sprites (pages + normal + roughness pages) by tools/pack-assets.js. Characters (136 px per unit) and props
 // (128 px per unit) are rendered from art/blender/<name>.blend by blender/render.py; pickups and fx are still the
 // build-1 pixel art (tools/gen-art.js, 64 px per unit). Animation timing keeps the build-1 durations with more frames.
 // 8-angle sprites (same rule as the engine's E.angleIndex): angle 0 faces the viewer, angle 2 faces screen-left (you see
@@ -16,26 +16,26 @@
   // same durations as build 1 (idle 1 s, walk 0.5 s, attack 0.375 s, pain 0.25 s, death 0.7 s), more frames
   function enemy() { return { idle: A(6, 6, true), walk: A(8, 16, true), attack: A(6, 16, false), pain: A(3, 12, false), death: A(10, 14, false) }; }
   function one(frames, fps, loop) { return { idle: A(frames || 1, fps || 1, loop !== false) }; }
-  var C = 1 / 160, PR = 1 / 128, U = 1 / 64;
+  var C = 1 / 136, PR = 1 / 128, U = 1 / 64; // characters 136 px per unit (fits the PC memory budget), props 128
   SD.SPRITES = {
     // enemies (8 angles)
     shredder: { size: [196, 250], scale: C, angles: 8, anims: enemy() },
     grunge: { size: [196, 250], scale: C, angles: 8, anims: enemy() },
     blues: { size: [196, 250], scale: C, angles: 8, anims: enemy() },
     windmill: { size: [240, 250], scale: C, angles: 8, anims: enemy() },
-    lefty: { size: [320, 360], scale: C, angles: 8, anims: { idle: A(6, 9, true), walk: A(8, 14, true), attack: A(8, 16, false), pain: A(3, 12, false), death: A(12, 12, false) } },
+    lefty: { size: [340, 360], scale: C, angles: 8, anims: { idle: A(6, 9, true), walk: A(8, 14, true), attack: A(8, 16, false), pain: A(3, 12, false), death: A(12, 12, false) } },
     // band (8 angles); drummer play: 8 frames over 4 eighth notes at 140 bpm -> 140/60*8 = 18.67 fps
     drummer: { size: [176, 200], scale: C, angles: 8, anims: { play: A(8, 18.67, true) } },
     bassist: { size: [200, 210], scale: C, angles: 8, anims: { play: A(8, 9.33, true), hide: A(4, 16, true) } },
-    // pickups
-    nachos: { size: [32, 24], scale: U, angles: 1, anims: one() },
-    energy_drink: { size: [16, 28], scale: U, angles: 1, anims: one() },
-    picks: { size: [24, 20], scale: U, angles: 1, anims: one() },
-    leather_jacket: { size: [36, 32], scale: U, angles: 1, anims: one() },
-    key_pass: { size: [20, 30], scale: U, angles: 1, anims: one(2, 3) },
-    power_encore: { size: [32, 32], scale: U, angles: 1, anims: one(4, 8), fullbright: true },
-    weapon_twang_gun: { size: [52, 24], scale: U, angles: 1, anims: one() },
-    weapon_low_end: { size: [64, 26], scale: U, angles: 1, anims: one() },
+    // pickups: rendered in Blender at 128 px per unit like the props
+    nachos: { size: [32, 24], scale: PR, angles: 1, anims: one() },
+    energy_drink: { size: [16, 28], scale: PR, angles: 1, anims: one() },
+    picks: { size: [24, 20], scale: PR, angles: 1, anims: one() },
+    leather_jacket: { size: [36, 32], scale: PR, angles: 1, anims: one() },
+    key_pass: { size: [20, 30], scale: PR, angles: 1, anims: one(2, 3) },
+    power_encore: { size: [32, 32], scale: PR, angles: 1, anims: one(4, 8), fullbright: true },
+    weapon_twang_gun: { size: [52, 24], scale: PR, angles: 1, anims: one() },
+    weapon_low_end: { size: [64, 26], scale: PR, angles: 1, anims: one() },
     // props: 128 px per unit, rendered in Blender (art/blender/<name>.blend); sizes are measured from the art
     amp_stack: { size: [48, 96], scale: PR, angles: 1, anims: one() },
     drum_kit: { size: [112, 88], scale: PR, angles: 1, anims: one() },

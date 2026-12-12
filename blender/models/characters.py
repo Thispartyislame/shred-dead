@@ -106,7 +106,7 @@ def extra_bone(rig, name, head, tail, parent):
 
 def char_spec(frame=None, actions=None, palette=None, **kw):
     """Remember the render settings; build() writes them once the actions exist (frame size is measured)."""
-    d = {'ppu': 160, 'angles': 8, 'pitch': 0, 'rig': 'rig'}
+    d = {'ppu': 136, 'angles': 8, 'pitch': 0, 'rig': 'rig'}  # 160 is the art-bible default; 136 fits the PC memory budget
     d.update(kw)
     PENDING['spec'] = d
 
@@ -359,7 +359,7 @@ def blues():
          'boot': K.mat('spats', '#ece8e0', rough=0.35, grime=0.15),
          'iris': K.mat('ghoul_iris', '#202838', rough=0.2), 'brow': K.mat('ghoul_brow', '#3a3850'),
          'lips': K.mat('ghoul_lips', '#4a5a80', rough=0.4)}
-    sun = K.mat('sunburst', '#c0601c', rough=0.1, coat=1.0, pattern='burst', colors=['#f0b040', '#e08030', '#a84818', '#3a1206'])
+    sun = K.mat('sunburst', '#c0601c', rough=0.1, coat=1.0, pattern='burst', colors=['#f8c050', '#e89038', '#c06020', '#7a3010'])
 
     def fholes(name, sc, th):
         fm = K.mat('fhole', '#0d0b0a')

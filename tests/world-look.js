@@ -16,7 +16,10 @@ function stats(dataUrl) {
 }
 module.exports = async function () {
   fs.mkdirSync(OUT, { recursive: true });
-  const o = await open();
+  for (const mobile of [false, true]) await look(mobile); // PC and the mobile profile (C10: lite pack, touch)
+};
+async function look(mobile) {
+  const o = await open(mobile ? { mobile: true } : {});
   try {
     const { page, errors } = o;
     const info = await page.evaluate(() => {
@@ -35,12 +38,19 @@ module.exports = async function () {
     for (const [name, v] of Object.entries(views)) {
       await page.evaluate(v => { SD.debug.teleport(v[0], v[1], v[2], v[3]); SD.debug.step(50); }, v);
       const url = await page.evaluate(() => SD.debug.shot({ hud: false }));
-      fs.writeFileSync(`${OUT}/${name}.png`, Buffer.from(url.split(',')[1], 'base64'));
+      fs.writeFileSync(`${OUT}/${mobile ? 'mobile-' : ''}${name}.png`, Buffer.from(url.split(',')[1], 'base64'));
       const s = stats(url);
-      check(s.colours > 60, `${name}: only ${s.colours} colours (flat or blank?)`);
+      check(s.colours > 60, `${mobile ? 'mobile ' : ''}${name}: only ${s.colours} colours (flat or blank?)`);
       check(s.lum > 6, `${name}: too dark (mean ${s.lum.toFixed(1)})`);
       check(s.magenta < 50, `${name}: ${s.magenta} magenta pixels (missing art?)`);
     }
-    check(!errors.length, 'page errors: ' + errors.join(' | '));
+    if (mobile) check(await page.evaluate(() => SD.ASSETS.tier === 'lite'), 'mobile profile loads the lite pack');
+    // GPU memory as the engine allocates it (atlases + render targets) within the pack's budget (CLAUDE.md, C10)
+    const mem = await page.evaluate(() => SD.engine.stats && SD.engine.stats.mem);
+    if (mem) {
+      console.log(`    ${mobile ? 'mobile' : 'pc'} GPU memory: ${JSON.stringify(mem)}`);
+      check(mem.total <= (mobile ? 128 : 384), `${mobile ? 'mobile' : 'PC'} GPU memory ${mem.total} MB over budget`);
+    }
+    check(!errors.length, (mobile ? 'mobile ' : '') + 'page errors: ' + errors.join(' | '));
   } finally { await o.close(); }
-};
+}

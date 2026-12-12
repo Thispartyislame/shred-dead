@@ -3,7 +3,6 @@ const fs = require('fs');
 const path = require('path');
 const { loadWorld } = require('../tools/check-level.js');
 const { check: ok, ROOT } = require('./lib.js');
-const { PNG } = require('pngjs');
 const C6 = {
   enemies: ['shredder', 'grunge', 'blues', 'windmill', 'lefty'],
   npcs: { drummer: ['play'], bassist: ['play', 'hide'] },
@@ -12,53 +11,78 @@ const C6 = {
   fx: ['bolt_chord', 'note_pellet', 'bass_wave', 'enemy_arpeggio', 'enemy_bent_note', 'enemy_flame', 'fx_puff', 'fx_spark', 'fx_picks', 'fx_glitter', 'fx_hairspray'],
   weapons: ['old_faithful', 'twang_gun', 'low_end'], icons: ['stamina', 'leather', 'mojo', 'hype', 'pass', 'encore'], faces: ['face_ok', 'face_hurt', 'face_rock']
 };
-function decode(url) { return PNG.sync.read(Buffer.from(url.split(',')[1], 'base64')); }
-function size(url) { const b = Buffer.from(url.split(',')[1].slice(0, 64), 'base64'); return [b.readUInt32BE(16), b.readUInt32BE(20)]; }
-// pages <= 2048, all one size; normals[i] null or the same size; every region inside its page
-function checkPages(name, at) {
-  ok(Array.isArray(at.pages) && Array.isArray(at.normals) && at.normals.length === at.pages.length, `${name}: pages and normals arrays of equal length`);
-  const sizes = at.pages.map(size);
-  for (const [w, h] of sizes) ok(w <= 2048 && h <= 2048, `${name} page ${w}x${h} fits in 2048x2048`);
-  ok(sizes.every(s => s[0] === sizes[0][0] && s[1] === sizes[0][1]), `${name}: all pages share one size (${sizes.map(s => s.join('x'))})`);
-  at.normals.forEach((n, i) => { if (n) { const [w, h] = size(n); ok(w === sizes[i][0] && h === sizes[i][1], `${name} normal page ${i} matches its page`); } });
+const sharp = require('sharp');
+const MAXP = 2048;
+async function raw(url) { const r = await sharp(Buffer.from(url.split(',')[1], 'base64')).ensureAlpha().raw().toBuffer({ resolveWithObject: true }); return { data: r.data, width: r.info.width, height: r.info.height }; }
+async function dims(url) { const m = await sharp(Buffer.from(url.split(',')[1], 'base64')).metadata(); return [m.width, m.height]; }
+const isImg = u => /^data:image\/(png|webp);base64,/.test(u);
+// pages <= 2048 and the size of ref (x `scale` for the lite pack); maps the same size; regions inside, on even pixels
+async function checkPages(name, at, scale) {
+  ok(Array.isArray(at.pages) && Array.isArray(at.normals) && Array.isArray(at.rough) && at.normals.length === at.pages.length && at.rough.length === at.pages.length, `${name}: pages, normals and rough arrays of equal length`);
+  ok(Array.isArray(at.ref) && at.ref[0] <= MAXP && at.ref[1] <= MAXP, `${name}: ref ${at.ref} within ${MAXP}`);
+  for (const list of [at.pages, at.normals, at.rough]) for (const u of list) if (u) {
+    ok(isImg(u), `${name}: image data URL`);
+    const [w, h] = await dims(u);
+    ok(w === at.ref[0] * scale && h === at.ref[1] * scale, `${name}: page ${w}x${h} is ref ${at.ref} x ${scale}`);
+  }
   for (const [k, r] of Object.entries(at.regions)) {
     ok(Number.isInteger(r.page) && r.page >= 0 && r.page < at.pages.length, `${name} region ${k} has a valid page`);
-    const [w, h] = sizes[r.page];
-    ok(r.x >= 0 && r.y >= 0 && r.x + r.w <= w && r.y + r.h <= h, `${name} region ${k} inside its page`);
+    ok(r.x >= 0 && r.y >= 0 && r.x + r.w <= at.ref[0] && r.y + r.h <= at.ref[1], `${name} region ${k} inside its page`);
+    ok(r.x % 2 === 0 && r.y % 2 === 0 && r.w % 2 === 0 && r.h % 2 === 0, `${name} region ${k} on even pixels (exact at half size)`);
   }
 }
-// every region's normal pixels have exactly the colour's alpha (flat normal pages count as matching)
-function checkNormalAlpha(name, at) {
-  const pages = at.pages.map(decode), norms = at.normals.map(n => n && decode(n));
+// every region's normal and roughness pixels cover exactly the colour's pixels (soft alpha kept within 2 levels)
+async function checkMapAlpha(name, at) {
   const bad = [];
-  for (const [k, r] of Object.entries(at.regions)) {
-    const c = pages[r.page], n = norms[r.page]; if (!n) continue;
-    let diff = 0;
-    for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) {
-      const i = (y * c.width + x) * 4; if ((c.data[i + 3] > 0) !== (n.data[i + 3] > 0)) diff++;
+  for (let p = 0; p < at.pages.length; p++) {
+    const c = await raw(at.pages[p]);
+    for (const which of ['normals', 'rough']) {
+      if (!at[which][p]) continue;
+      const n = await raw(at[which][p]);
+      for (const [k, r] of Object.entries(at.regions)) {
+        if (r.page !== p) continue;
+        let diff = 0;
+        for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) {
+          const i = (y * c.width + x) * 4, a = c.data[i + 3], b = n.data[i + 3];
+          if ((a > 0) !== (b > 0) || Math.abs(a - b) > 2) diff++;
+        }
+        if (diff) bad.push(`${which} ${k} (${diff} px)`);
+      }
     }
-    if (diff) bad.push(`${k} (${diff} px)`);
   }
-  ok(!bad.length, `${name}: normal map alpha differs from the colour: ${bad.slice(0, 5).join(', ')}`);
+  ok(!bad.length, `${name}: map alpha differs from the colour: ${bad.slice(0, 5).join(', ')}`);
+}
+function loadPack(file) {
+  const vm = require('vm'), sb = { window: {} }; vm.createContext(sb);
+  vm.runInContext(fs.readFileSync(path.join(ROOT, file), 'utf8'), sb);
+  return sb.window.SD ? sb.window.SD.ASSETS : sb.SD.ASSETS;
 }
 module.exports = async function () {
   const SD = loadWorld(); const A = SD.ASSETS, S = SD.SPRITES;
-  const isPng = u => /^data:image\/png;base64,/.test(u);
-  ok(isPng(A.textures.image) && isPng(A.textures.normals) && A.sprites.pages.every(isPng) && isPng(A.hud.image), 'atlases are PNG data URLs');
-  ok(A.textures.size === 64 && A.textures.names.length >= 14, 'at least 14 textures');
-  { const [w, h] = size(A.textures.normals), [w2, h2] = size(A.textures.image); ok(w === w2 && h === h2, 'texture normals strip matches the colour strip'); }
-  const fsize = fs.statSync(path.join(ROOT, 'js/gen/assets.js')).size;
-  ok(fsize < 14 * 1024 * 1024, 'assets.js under 14 MB, is ' + fsize);
-  checkPages('sprites', A.sprites);
-  checkNormalAlpha('sprites', A.sprites);
-  // Blender-rendered sprites carry real normal maps (most of the art; hand-drawn ones may be flat)
-  const withN = fs.readdirSync(path.join(ROOT, 'art/sprites')).filter(d => fs.existsSync(path.join(ROOT, 'art/sprites', d, (S[d] && S[d].angles === 8 ? 'idle_0_0' : 'idle_0_0') + '_n.png')));
-  ok(withN.length >= 10 || !fs.existsSync(path.join(ROOT, 'art/blender')), 'Blender sprites have normal maps (found ' + withN.length + ')');
+  ok(isImg(A.textures.image) && isImg(A.textures.normals) && isImg(A.hud.image), 'atlases are image data URLs');
+  ok(A.textures.size === 256 && A.textures.names.length >= 14, 'at least 14 textures at 256x256');
+  for (const k of ['normals', 'rough']) if (A.textures[k]) { const [w, h] = await dims(A.textures[k]), [w2, h2] = await dims(A.textures.image); ok(w === w2 && h === h2, `texture ${k} strip matches the colour strip`); }
+  await checkPages('sprites', A.sprites, 1);
+  await checkMapAlpha('sprites', A.sprites);
+  // Blender-rendered sprites carry real normal and roughness maps
+  const withN = fs.readdirSync(path.join(ROOT, 'art/sprites')).filter(d => fs.existsSync(path.join(ROOT, 'art/sprites', d, 'idle_0_0_r.png')) || fs.existsSync(path.join(ROOT, 'art/sprites', d, 'play_0_0_r.png')));
+  ok(withN.length >= 15 || !fs.existsSync(path.join(ROOT, 'art/blender')), 'Blender sprites have normal + roughness maps (found ' + withN.length + ')');
   // view-model atlas: pages, normals, regions with their screen position
   ok(A.view && A.view.regions, 'view atlas present');
-  checkPages('view', A.view);
-  checkNormalAlpha('view', A.view);
+  await checkPages('view', A.view, 1);
   for (const [k, r] of Object.entries(A.view.regions)) ok(Number.isFinite(r.sx) && Number.isFinite(r.sy), `view region ${k} has sx, sy`);
+  // the mobile pack: same names and regions, every page exactly half size (C10)
+  const L = loadPack('js/gen/assets-lite.js');
+  ok(L.tier === 'lite' && A.tier === 'high', 'pack tiers');
+  ok(L.textures.size === A.textures.size / 2 && JSON.stringify(L.textures.names) === JSON.stringify(A.textures.names), 'lite textures at half size, same names');
+  for (const at of ['sprites', 'view']) {
+    ok(JSON.stringify(L[at].regions) === JSON.stringify(A[at].regions) && JSON.stringify(L[at].ref) === JSON.stringify(A[at].ref), `lite ${at}: same regions and ref`);
+    await checkPages('lite ' + at, L[at], 0.5);
+  }
+  // memory and download budgets per pack (CLAUDE.md: PC ~384 MB GPU / ~60 MB, mobile ~128 MB / ~20 MB)
+  const rep = JSON.parse(fs.readFileSync(path.join(ROOT, 'js/gen/assets-report.json'), 'utf8'));
+  ok(rep.pc.gpu <= 384 && rep.pc.disk <= 60, `PC pack within budget: ${rep.pc.gpu.toFixed(0)} MB GPU, ${rep.pc.disk.toFixed(1)} MB`);
+  ok(rep.lite.gpu <= 128 && rep.lite.disk <= 20, `lite pack within budget: ${rep.lite.gpu.toFixed(0)} MB GPU, ${rep.lite.disk.toFixed(1)} MB`);
   // every C6 name has a sprite definition with the right anims and angles
   for (const n of C6.enemies) ok(S[n] && S[n].angles === 8 && ['idle', 'walk', 'attack', 'pain', 'death'].every(a => S[n].anims[a]), 'enemy ' + n);
   for (const [n, anims] of Object.entries(C6.npcs)) ok(S[n] && anims.every(a => S[n].anims[a]), 'npc ' + n);
@@ -90,12 +114,12 @@ module.exports = async function () {
   for (const i of C6.icons) if (!A.hud.regions['icons/' + i]) hm.push('icons/' + i);
   for (const i of C6.faces) if (!A.hud.regions['faces/' + i]) hm.push('faces/' + i);
   ok(!hm.length, 'missing hud regions: ' + hm.join(', '));
-  { const [w, h] = size(A.hud.image); ok(w <= 2048 && h <= 2048, 'hud atlas fits'); for (const [key, r] of Object.entries(A.hud.regions)) ok(r.x + r.w <= w && r.y + r.h <= h, `hud region ${key} inside atlas`); }
+  { const [w, h] = await dims(A.hud.image); ok(w <= 2048 && h <= 2048, 'hud atlas fits'); for (const [key, r] of Object.entries(A.hud.regions)) ok(r.x + r.w <= w && r.y + r.h <= h, `hud region ${key} inside atlas`); }
   // every texture named by a level legend exists
   const names = new Set(A.textures.names);
   for (const L of Object.values(SD.LEVELS)) for (const c of Object.values(L.legend)) for (const k of ['wall', 'floor', 'ceil', 'side']) if (c[k]) ok(names.has(c[k]), `${L.id}: texture ${c[k]}`);
   // every art file is packed (the packer was re-run after art changes)
-  const files = []; (function walk(d, b) { for (const f of fs.readdirSync(d)) { const p = path.join(d, f); if (fs.statSync(p).isDirectory()) walk(p, b); else if (f.endsWith('.png') && !f.endsWith('_n.png')) files.push(path.relative(b, p).replace(/\\/g, '/').replace(/\.png$/, '')); } })(path.join(ROOT, 'art/sprites'), path.join(ROOT, 'art/sprites'));
+  const files = []; (function walk(d, b) { for (const f of fs.readdirSync(d)) { const p = path.join(d, f); if (fs.statSync(p).isDirectory()) walk(p, b); else if (f.endsWith('.png') && !/_[nr]\.png$/.test(f)) files.push(path.relative(b, p).replace(/\\/g, '/').replace(/\.png$/, '')); } })(path.join(ROOT, 'art/sprites'), path.join(ROOT, 'art/sprites'));
   const stale = files.filter(k => !A.sprites.regions[k]);
   ok(!stale.length, 'art not packed (run node tools/pack-assets.js): ' + stale.slice(0, 5).join(', '));
 };

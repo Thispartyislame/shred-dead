@@ -6,7 +6,13 @@ const pix = require('./art/pix');
 const parts = process.argv.slice(2);
 const want = p => !parts.length || parts.includes(p);
 const prefixes = [];
-if (want('textures')) { require('./art/textures').generate(); prefixes.push('textures/'); }
+// textures: from build 2 the 256x256 textures come from blender/textures.py; the old 64x64 placeholders are only made
+// when asked for by name (node tools/gen-art.js textures), and then only for textures that do not exist yet
+if (parts.includes('textures')) {
+  const fs = require('fs'), path = require('path');
+  const T = require('./art/textures');
+  T.generate({ onlyMissing: (n) => !fs.existsSync(path.join(pix.ART, 'textures', n + '.png')) }); // (no stale removal here)
+}
 if (want('chars')) {
   const { CHARS, frame } = require('./art/characters');
   const { ground } = require('./art/items'); // feet on the bottom row

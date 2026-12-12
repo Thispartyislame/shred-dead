@@ -115,9 +115,9 @@ def main():
     for p in pos:
         if p == 'all':
             names += [n for n in models.ALL] + [n for n in blends() if n not in models.MODULE]
-        elif p in ('characters', 'props') or p in known:
+        elif p in ('characters', 'props', 'pickups') or p in known:
             names += B.expand([p])
-    anims = [p for p in pos if p not in known and p not in ('all', 'characters', 'props')] or None
+    anims = [p for p in pos if p not in known and p not in ('all', 'characters', 'props', 'pickups')] or None
     out = opt.get('out')
     angles = [int(x) for x in str(opt['angles']).split(',')] if 'angles' in opt else None
     max_frames = int(opt['frames']) if 'frames' in opt else None

@@ -17,7 +17,7 @@ from . import imgio
 
 DEFAULT_SPEC = {
     'frame': [192, 256],  # sprite frame size in pixels (feet = bottom centre)
-    'ppu': 160,           # pixels per game unit (1 unit = 1 grid cell): characters 160, props 128
+    'ppu': 136,           # pixels per game unit (1 unit = 1 grid cell): characters 136, props 128 (= js/world/sprites.js scale)
     'angles': 8,          # 8: render angles 0-4 (5-7 are mirrored by the game); 1: angle 0 only
     'pitch': 0,           # camera looks down this many degrees (0 = eye level, horizontal)
     'super': 2,           # render at this many times the sprite size, then area-downscale (anti-aliasing)
@@ -262,7 +262,7 @@ def infer_spec(scene):
             names[an] = act.name
     spec['rig'] = rig.name if rig else ''
     spec['angles'] = 8 if rig is not None else 1
-    spec['ppu'] = 160 if rig is not None else 128
+    spec['ppu'] = 136 if rig is not None else 128  # must match the scale in js/world/sprites.js
     spec['actions'] = acts or {'idle': [scene.frame_current]}
     spec['action_names'] = names
     spec['frame'] = auto_frame(scene, spec)

@@ -358,7 +358,7 @@ T.glass_window = () => {
   return p;
 };
 
-function generate() {
-  for (const name of Object.keys(T)) save('textures/' + name + '.png', T[name]());
+function generate(opt) {
+  for (const name of Object.keys(T)) if (!opt || !opt.onlyMissing || opt.onlyMissing(name)) save('textures/' + name + '.png', T[name]());
 }
 module.exports = { generate, T };

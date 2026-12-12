@@ -19,7 +19,7 @@ def expand(names):
     out = []
     for n in names:
         out += {'all': models.ALL, 'characters': models.CHARACTERS,
-                'props': [p for p in models.PROPS if p not in models.KEEP_BUILD1]}.get(n, [n])
+                'props': [p for p in models.PROPS if p not in models.KEEP_BUILD1], 'pickups': models.PICKUPS}.get(n, [n])
     return out
 
 
