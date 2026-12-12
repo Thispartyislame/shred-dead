@@ -56,19 +56,14 @@ On Hard: "BASS PLAYER UNLOCKED".
 
 ## Pedal grenades (throwables)
 
-Thrown with **G**, cycle type with **T**. Found as pedal boxes in levels; carried 3 of each. Colours nod to the
-classic pedals each one riffs on (white delay, black/grey metal box, orange chainsaw), but enclosure shapes, knob
-layouts, footswitches and lettering are our own designs, with no brand names, logos or model numbers.
-| Grenade role | Pedal | What it does |
+Thrown with **G**, switch between the two with **T**. Found as pedal boxes in levels; carry up to 3 of each. Just two
+types for now (Steve, 2026-12-11), so they stay simple in a one-hour game. Colours nod to the classic pedals each one
+riffs on (white delay, black/grey metal box), but enclosure shapes, knob layouts, footswitches and lettering are our
+own designs, with no brand names, logos or model numbers.
+| Grenade | Pedal | What it does |
 |---|---|---|
-| Flash | **Echo Chamber** (digital delay) | Blinding flash, then the flash repeats 3 more times, fainter (blinds and stuns enemies). |
-| Frag | **The Scooper** (metal distortion with "all mids scooped") | Explodes into a burst of razor treble; enemies hit lose their "mids" and fall apart. |
-| Incendiary | **Swedish Chainsaw** (buzzsaw distortion) | Sets a patch of floor on fire with a chainsaw roar; burning enemies panic. |
-| Smoke | **Fog Fuzz** | A cloud of fuzz; enemies inside lose track of you. |
-| Decoy | **The Looper** | Records 3 seconds of you and plays you back; enemies attack the loop. |
-| Stun | **Sub Octave** | An octave-down quake that knocks enemies off their feet. |
-| Slow | **Trem Field** | A tremolo bubble: everything inside moves in slow pulses. |
-| Mine | **Wah Trap** | Left on the floor; the first enemy to step on it gets wah-ed into the air. |
+| Stun | **Echo Chamber** (white digital delay) | Blinding flash, then the flash repeats 3 more times, fainter; enemies in sight are stunned and lose track of you for a few seconds. |
+| Frag | **The Scooper** (black/grey metal distortion, "all mids scooped") | Explodes into a burst of razor treble that damages everything nearby; enemies hit lose their "mids" and fall apart. |
 
 ## Satire layer (everywhere)
 - **Pickups:** Nachos (stamina), Tone Juice energy drink (mojo), Picks, Leather Jacket, the Backstage Pass.
