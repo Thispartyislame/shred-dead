@@ -64,9 +64,22 @@ module.exports = async function () {
       SD.emit('boss_phase', { n: 3 }); out.boss = A.band.bdReq; out.bossPhase = A.band.bossPhase; A.band.bdReq = 0;
       SD.emit('hype_full', {}); out.hype = A.band.bdReq; A.band.bdReq = 0;
       out.swap = typeof A.band.swap === 'function' && typeof A.swapSong === 'function';
+      // Encore chant: on during an Encore, gone after a restart (even with no 'powerup off' event), and after quit
+      const chants = []; const cue = A.cue; A.cue = function (n) { if (n === 'chant') chants.push(n); return cue.apply(this, arguments); };
+      const beat = () => { const n0 = chants.length; SD.emit('beat', { n: 1, bar: 0, beatInBar: 1 }); return chants.length - n0; };
+      const pl = SD.world.player; pl.powerups = pl.powerups || {}; pl.powerups.encore = 8;
+      SD.emit('powerup', { type: 'encore', on: true });
+      out.chantOn = beat();
+      SD.game.restart();
+      const p2 = SD.world.player; p2.powerups = p2.powerups || {}; p2.powerups.encore = 5;   // even a stale timer must not chant
+      out.chantAfterRestart = beat();
+      SD.emit('powerup', { type: 'encore', on: true }); out.chantAgain = beat();
+      SD.ui.menu.quit(); out.chantAfterQuit = beat();
+      A.cue = cue;
       try { A.ctx.close(); } catch (e) {}
       return out;
     });
+    check(wire.chantOn === 1 && wire.chantAfterRestart === 0 && wire.chantAgain === 1 && wire.chantAfterQuit === 0, 'Encore chant state wrong across restart/quit: ' + JSON.stringify(wire));
     check(!wire.err && wire.wave2 === 0 && wire.wave3 >= 1 && wire.boss === 2 && wire.bossPhase === 3 && wire.hype === 2 && wire.swap, 'breakdown wiring wrong: ' + JSON.stringify(wire));
 
     // 2. A breakdown requested mid-bar starts on the next bar line, has silence gaps, no clipping; shots inside it land

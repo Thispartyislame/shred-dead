@@ -56,6 +56,7 @@ SD.ui = SD.ui || {};
   };
   M.quit = function () {
     if (SD.game) { if (SD.game.quit) SD.game.quit(); else SD.game.state = 'title'; }
+    try { if (SD.audio && SD.audio.resetRun) SD.audio.resetRun(); } catch (e) {}
     if (SD.setPaused) SD.setPaused(false);
     unlockPointer();
     M.stack = [];

@@ -197,13 +197,27 @@ SD.audio = SD.audio || {};
     on('secret', function () { A.cue('secret'); });
     on('sfx', function (e) { if (e && e.name) A.cue(e.name, e.x != null ? e : null); });
     on('level_start', function () {
-      setSongFromLevel(); A.picker = new T.Picker(); offset = null;
-      if (A.band) { A.band.intensity = 'calm'; A.band.pending = null; A.band.nextStep = null; A.band.bossPhase = 0; A.band.bdReq = 0; A.band.bd = null; A.band.windows = []; A.band.setCrowd(0.5); }
+      A.resetRun(); setSongFromLevel(); A.picker = new T.Picker(); offset = null;
+      if (A.band) A.band.setCrowd(0.5);
       A.cue('level_start');
     });
     on('level_end', function () { if (A.band) A.band.setIntensity('off'); A.cue('level_end'); });
-    on('beat', function (b) { if (encoreOn && b && (b.beatInBar === 1 || b.beatInBar === 3)) A.cue('chant', null, null, 0.1); });
+    on('beat', function (b) { if (A.encoreActive() && b && (b.beatInBar === 1 || b.beatInBar === 3)) A.cue('chant', null, null, 0.1); });
   }
+  // The crowd chants only while an Encore really runs: the event flag AND the player's power-up timer.
+  A.encoreActive = function () {
+    var p = SD.world && SD.world.player;
+    return encoreOn && gameState() === 'playing' && !!(p && p.powerups && p.powerups.encore > 0);
+  };
+  // Clear every per-run state (power-ups, intensity, boss phase, breakdowns, swapped song). Called on level_start
+  // (restart included) and when the game goes back to the title.
+  A.resetRun = function () {
+    encoreOn = false; A.currentIntensity = 'calm';
+    var b = A.band; if (!b) return;
+    if (b.altOn || b.alt) b.swap(null, 0.3);
+    b.intensity = 'calm'; b.pending = null; b.nextStep = null; b.cur = null;
+    b.bossPhase = 0; b.bdReq = 0; b.bd = null; b.windows = []; b.slid = false;
+  };
   A.intensity = function (name) { if (A.band) A.band.setIntensity(name); A.currentIntensity = name; };
 
   // ---- Per frame -----------------------------------------------------------------------------------------
@@ -215,7 +229,7 @@ SD.audio = SD.audio || {};
     applyVolumes(false);
     var st = gameState(), now = A.ctx.currentTime, songT;
     if (st !== A._lastState) {                                // back on the title: the band noodles calmly
-      if (st !== 'playing' && st !== 'dead' && st !== 'end' && A.band) { A.band.intensity = 'calm'; A.band.pending = null; A.band.setCrowd(0.15); }
+      if (st !== 'playing' && st !== 'dead' && st !== 'end' && st !== 'paused') { A.resetRun(); if (A.band) A.band.setCrowd(0.15); }
       A._lastState = st;
     }
     if (st === 'playing') songT = worldTime() + (alpha || 0) * (SD.TICK || 1 / 60);
