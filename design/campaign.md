@@ -65,6 +65,11 @@ own designs, with no brand names, logos or model numbers.
 | Stun | **Echo Chamber** (white digital delay) | Blinding flash, then the flash repeats 3 more times, fainter; enemies in sight are stunned and lose track of you for a few seconds. |
 | Frag | **The Scooper** (black/grey metal distortion, "all mids scooped") | Explodes into a burst of razor treble that damages everything nearby; enemies hit lose their "mids" and fall apart. |
 
+## Power-ups added for the campaign
+- **Djent Mode**: a glossy white eight-string pickup; for 15 s your instrument swaps for it in the view and every
+  shot is a low, chunky palm-muted chug doing about double damage, with screen shake on each hit. The Djentleman drops
+  one when he dies. Our own body and headstock design (no brand names, logos or model look-alikes).
+
 ## Satire layer (everywhere)
 - **Pickups:** Nachos (stamina), Tone Juice energy drink (mojo), Picks, Leather Jacket, the Backstage Pass.
 - **Collectibles:** Golden Picks (secret areas), Price Tags (each shows a ridiculous vintage-gear price).
