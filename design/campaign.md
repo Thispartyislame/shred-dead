@@ -70,6 +70,9 @@ own designs, with no brand names, logos or model numbers.
 - **Collectibles:** Golden Picks (secret areas), Price Tags (each shows a ridiculous vintage-gear price).
 - **Loading tips** written as gear-forum posts ("Tone is in the fingers. Also in this $900 cable.").
 - **Achievements** with gear jokes ("Tone Chaser", "Just One More Pedal", "Sold My Gear At A Loss").
+- **Sound guy messages** (an unseen, unbothered sound guy talks over the PA in loading tips and level-end screens).
+  Steve's real-life line, use verbatim: "I did a bunch of coke and took my daughter to the zoo, you guys can end
+  early." (Best as the level-end message for The Gig, or a loading tip.) More in the same deadpan voice to come.
 - **Death screens:** "YOU GOT BOOED OFF STAGE", "YOUR AMP BLEW A FUSE", "THE SOUND GUY TURNED YOU DOWN".
 
 ## Classes, skill tree, difficulty (agreed with Steve; see CLAUDE.md)
