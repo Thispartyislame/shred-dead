@@ -62,6 +62,22 @@ in the URL skips the title screen, seeds the RNG with 1 and starts with the loop
 
 ## Game design
 
+### Classes and skill tree (Steve's design input, 2026-12-11; not built yet)
+You choose a build (class) at the start of a campaign; each class has its own skill tree.
+- **Guitar Caster**: fights with guitar magic powers (the current instrument powers are its core).
+- **Instrument Brawler**: melee; beats enemies with instruments (the bash/Smash system grown into a full kit).
+- **Singer**: a second caster; shouts lyrics that do damage (original goofy lines only, never real song lyrics).
+- **Bass Player (secret)**: unlocked only by beating the game on its hardest difficulty with a normal class. Kills
+  everything in one hit, bosses included (a joke reward class).
+Decided with Steve:
+- **Shared pickups, class skills**: every class finds the same instruments; the class decides how well you use them
+  (damage, cost, bash) and adds its own special skills (e.g. the Singer's shouts are class abilities, not pickups).
+- **Story between levels as pixel-art comic panels** (pages shown between levels).
+- **Three difficulties**: Easy / Normal / Hard. Beating Hard with a normal class unlocks the Bass Player.
+- **Skill points from level-ups**: kills and style (combos, Smashes, hype) give XP; each level-up gives points.
+Still to design: the trees' contents per class, XP curve, save format, and the campaign's level list and story.
+
+
 ### Controls
 WASD move, mouse look, Shift run, Space jump (small hop), E use, left click fire power, right click
 (or V) melee bash, 1–9 / wheel switch instrument, Q quick-swap to last, Esc pause. All rebindable.
@@ -145,7 +161,7 @@ bathroom stall, above the stage on the lighting rig).
 1. DONE (build 1, 2026-12-11): Level 1 "The Gig" vertical slice (see "Build history").
 2. IN PROGRESS (build 2): Blender art pipeline, normal-mapped sprites and textures, correct first-person
    instruments, multi-page atlases (see `.claude/next-build.md`).
-3. Steve's plan: **multi-level game with a story mode and a skill tree.** Levels 2+ (ideas: record store, music
+3. Steve's plan: **multi-level game with a story mode, classes and skill trees** (see "Classes and skill tree"). Levels 2+ (ideas: record store, music
    festival, guitar factory, hell's own arena tour), a story that strings the levels together (cutscene/comic panels
    between levels, the band on tour), a skill tree spending points earned in play (e.g. per instrument, stamina/
    mojo/hype, Encore upgrades), saved progress. Needs its own design pass with Steve before building:
