@@ -205,19 +205,43 @@ function save(rel, pix) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, buf); record[rel] = h; stats.wrote++;
 }
+// Sprites made in Blender: once art/blender/<name>.blend exists, blender/render.py owns art/sprites/<name>/ and the
+// generators here leave that sprite alone (see blender/README.md).
+function blenderOwns(name) { return fs.existsSync(path.join(ART, 'blender', name + '.blend')); }
+// First-person instruments rendered into art/view/<weapon>/ replace the old art/hud/weapons placeholders.
+function hasView() {
+  const d = path.join(ART, 'view');
+  return fs.existsSync(d) && fs.readdirSync(d).some(w => fs.existsSync(path.join(d, w)) && fs.statSync(path.join(d, w)).isDirectory() &&
+    fs.readdirSync(path.join(d, w)).some(f => /\.png$/.test(f)));
+}
 // remove placeholders we generated earlier but no longer produce (only if untouched)
 function finish(prefixes) {
-  loadRecord(); let removed = 0;
+  loadRecord(); let removed = 0; const dropped = new Set();
   for (const rel of Object.keys(record)) {
     if (written.has(rel)) continue;
     if (prefixes && !prefixes.some(p => rel.startsWith(p))) continue;
     const file = path.join(ART, rel);
     if (fs.existsSync(file) && sha(fs.readFileSync(file)) === record[rel]) { fs.unlinkSync(file); removed++; }
-    delete record[rel];
+    delete record[rel]; dropped.add(rel);
   }
-  const sorted = {}; Object.keys(record).sort().forEach(k => sorted[k] = record[k]);
-  fs.writeFileSync(RECORD, JSON.stringify(sorted, null, 0).replace(/,"/g, ',\n"') + '\n');
+  // merge into the record on disk (blender/render.py may have recorded its files meanwhile): only the keys this run
+  // wrote or removed change; same lock file as blender/lib/protect.py
+  const lock = RECORD + '.lock', t0 = Date.now();
+  let fd = null;
+  while (fd === null) {
+    try { fd = fs.openSync(lock, 'wx'); } catch (e) {
+      if (Date.now() - t0 > 30000) { try { fs.unlinkSync(lock); } catch (e2) { /* gone */ } }
+      const until = Date.now() + 50; while (Date.now() < until) { /* wait */ }
+    }
+  }
+  try {
+    let disk = {}; try { disk = JSON.parse(fs.readFileSync(RECORD, 'utf8')); } catch (e) { disk = {}; }
+    for (const k of dropped) delete disk[k];
+    for (const k of written) if (record[k]) disk[k] = record[k];
+    const sorted = {}; Object.keys(disk).sort().forEach(k => sorted[k] = disk[k]);
+    fs.writeFileSync(RECORD, JSON.stringify(sorted, null, 0).replace(/,"/g, ',\n"') + '\n');
+  } finally { fs.closeSync(fd); try { fs.unlinkSync(lock); } catch (e) { /* gone */ } }
   return Object.assign({ removed }, stats);
 }
 
-module.exports = { Pix, RAMPS, RGB, P, INK, hex, rng, noise2, dith, shadeOf, text, textWidth, save, finish, ROOT, ART };
+module.exports = { blenderOwns, hasView, Pix, RAMPS, RGB, P, INK, hex, rng, noise2, dith, shadeOf, text, textWidth, save, finish, ROOT, ART };

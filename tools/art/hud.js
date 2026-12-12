@@ -75,7 +75,8 @@ function fireFx(out, id, f, L) {
 }
 
 function generate() {
-  for (const id of Object.keys(VIEW)) {
+  // the first-person instruments now come from art/view/ (Blender); these 2D placeholders are only made without it
+  if (!require('./pix').hasView()) for (const id of Object.keys(VIEW)) {
     const L = layer(id);
     save(`hud/weapons/${id}_idle_0.png`, frameAt(L, 0, 0, 0));
     for (let f = 0; f < 3; f++) { const o = frameAt(L, [0.03, 0.015, 0][f], [3, 2, 1][f], [5, 3, 1][f]); fireFx(o, id, f, L); save(`hud/weapons/${id}_fire_${f}.png`, o); }

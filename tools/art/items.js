@@ -266,6 +266,7 @@ function ground(p) {
 function generate() {
   const prefixes = [];
   for (const name of Object.keys(S)) {
+    if (require('./pix').blenderOwns(name)) continue; // made by blender/render.py from art/blender/<name>.blend
     const [w, h, frames, draw] = S[name];
     for (let f = 0; f < frames; f++) { let p = new Pix(w, h); draw(p, f); if (!CENTRED.test(name)) p = ground(p); save(`sprites/${name}/idle_0_${f}.png`, p); }
     prefixes.push(`sprites/${name}/`);

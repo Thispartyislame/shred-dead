@@ -110,7 +110,8 @@ function pageArt() {
   };
 }
 
-// Opens index.html?test=1, initialises the engine, swaps in test art and the test level, isolates the engine from
+// Opens index.html?test=1, initialises the engine, swaps in test art (opts.art: a page function returning SD.ASSETS)
+// and the test level (opts.level), isolates the engine from
 // other areas (only input/movers/beat systems run; no HUD frame hooks), and adds a simple player.
 async function openEngine(opts = {}) {
   const browser = await chromium.launch({
@@ -139,7 +140,7 @@ async function openEngine(opts = {}) {
     SD.LEVELS.enginetest = level;
     SD.engine.loadLevel(JSON.parse(JSON.stringify(level)));
     SD.world.player = { x: 1.5, y: 1.5, z: 0, angle: 0, pitch: 0, vz: 0, radius: 0.25, height: 0.875 };
-  }, { level: opts.level || TEST_LEVEL, art: pageArt.toString() });
+  }, { level: opts.level || TEST_LEVEL, art: (opts.art || pageArt).toString() });
   const errStart = errors.length;
   return {
     browser, page, errors,

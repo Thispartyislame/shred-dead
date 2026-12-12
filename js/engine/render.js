@@ -1,7 +1,7 @@
 // WebGL2 renderer (owner: dev-engine).
 // SD.engine.init(canvas) -> Promise, SD.engine.buildLevel(world) (called by loadLevel), SD.engine.render(alpha).
 // Pipeline: world + sprites drawn into a low-res framebuffer (640x360 * resScale) with per-pixel coloured lights and
-// fog, then one post pass (screen flash, vignette) to the #view canvas, which is sized to the internal resolution and
+// fog, then the first-person view model (SD.view.weapon, C9) on top, then one post pass (screen flash, vignette) to the #view canvas, which is sized to the internal resolution and
 // upscaled by CSS with image-rendering: pixelated.
 //
 // Light leaking: every frame up to MAX_LIGHTS lights are chosen (nearest to the camera first). Each light has a
@@ -16,14 +16,15 @@
   var BASE_W = 640, BASE_H = 360;
   var FLOATS = 13; // pos3 uvw3 nrm3 col3 flag1
   var PITCH_MAX = 35 * Math.PI / 180;
+  var VIEW_SPEC = 0.35;   // view-model specular strength (only with a normal map)
+  var VIEW_FILL = 0.22;   // view-model fill light added to the room's ambient
 
   var gl, canvas, prog, post, U = {}, PU = {};
-  var texArray, sprTex, maskTex, fbo, fboTex, fboDepth, fboW = 0, fboH = 0;
+  var texArray, texNArray, spr = null, view = null, maskTex, fbo, fboTex, fboDepth, fboW = 0, fboH = 0;
   var texIndex = {}, fallbackLayer = 0;
-  var sprAtlasW = 1, sprAtlasH = 1;
-  var staticBuf, staticCount = 0, dynBuf, glassBuf, sprBuf, vao = {}, postVao;
+  var staticBuf, staticCount = 0, dynBuf, glassBuf, sprBuf, viewBuf, vao = {}, postVao;
   var maskW = 0, maskH = 0, maskData = null, flagTex, flagData = null, flagKey = null, flashId = 0;
-  var dynArr = new Float32Array(FLOATS * 6 * 256), sprArr = new Float32Array(FLOATS * 6 * 256), glassArr = new Float32Array(FLOATS * 6 * 64);
+  var dynArr = new Float32Array(FLOATS * 6 * 256), sprArr = new Float32Array(FLOATS * 6 * 256), glassArr = new Float32Array(FLOATS * 6 * 64), viewArr = new Float32Array(FLOATS * 6);
   var builtWorld = null, doorKey = '';
   var flashes = [];     // muzzle flashes {x,y,z,color,radius,intensity,t0}
   var screenFlash = null, shakeState = null;
@@ -41,11 +42,19 @@
     'void main(){ vPos=aPos; vUV=aUV; vNrm=aNrm; vCol=aCol; gl_Position=uVP*vec4(aPos,1.0); }'
   ].join('\n');
 
+  // Lighting: ambient (vertex colour) + every selected light whose bit is set in the fragment's cell mask, times its
+  // path-strength nibble, times a diffuse term from the per-pixel normal (contract C6 normal maps):
+  //  - world faces: tangent-space normal from uTexN; T = along u (viewer's right), B = up the wall / north on floors.
+  //  - sprites (uMode 1) and the view model (3): camera-space normal from uSprN in basis uBR/uBU/uBF (right, up,
+  //    toward the camera); vNrm.z = -1 on mirrored frames flips x. Wrapped (half-Lambert-like) so the side away from a
+  //    light keeps some light, plus a small up/down tilt of the ambient. Flat normal maps reproduce build 1's look.
   var FS = [
     '#version 300 es',
     'precision highp float; precision highp int; precision highp sampler2DArray; precision highp usampler2D;',
-    'uniform sampler2DArray uTex; uniform sampler2D uSpr; uniform usampler2D uMask; uniform usampler2D uFlags;',
-    'uniform int uMode; uniform int uNumLights; uniform float uAlpha;',
+    'uniform sampler2DArray uTex; uniform sampler2DArray uTexN; uniform sampler2DArray uSpr; uniform sampler2DArray uSprN;',
+    'uniform usampler2D uMask; uniform usampler2D uFlags;',
+    'uniform int uMode; uniform int uNumLights; uniform float uAlpha; uniform float uSpec;',
+    'uniform vec3 uBR; uniform vec3 uBU; uniform vec3 uBF;',
     'uniform vec4 uLPos[' + MAX_LIGHTS + ']; uniform vec4 uLCol[' + MAX_LIGHTS + ']; uniform vec4 uLExt[' + MAX_LIGHTS + '];',
     'uniform vec3 uCam; uniform vec3 uFogCol; uniform float uFogDen; uniform ivec2 uGrid;',
     'in vec3 vPos; in vec3 vUV; in vec3 vNrm; in vec4 vCol;',
@@ -53,14 +62,23 @@
     'float hash1(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233)))*43758.5453); }',
     'vec3 discoCol(float h){ h=fract(h)*6.0; return clamp(vec3(abs(h-3.0)-1.0, 2.0-abs(h-2.0), 2.0-abs(h-4.0)),0.0,1.0); }',
     'void main(){',
-    '  vec4 tex; bool sprite = uMode==1;',
-    '  if (vCol.a > 1.5) { tex = vec4(1.0,0.0,1.0,1.0); }',
-    '  else if (sprite) { tex = texture(uSpr, vUV.xy); if (tex.a < 0.5) discard; }',
-    '  else { tex = texture(uTex, vUV); }',
-    '  vec3 lit;',
+    '  vec4 tex; bool sprite = uMode==1 || uMode==3; vec3 N;',
+    '  if (vCol.a > 1.5) { tex = vec4(1.0,0.0,1.0,1.0); N = sprite ? uBF : vNrm; }',
+    '  else if (sprite) {',
+    '    tex = texture(uSpr, vUV); if (tex.a < 0.5) discard;',
+    '    vec3 n = texture(uSprN, vUV).xyz*2.0-1.0; n.x *= vNrm.z;',
+    '    N = normalize(uBR*n.x + uBU*n.y + uBF*n.z);',
+    '  } else {',
+    '    tex = texture(uTex, vUV);',
+    '    vec3 n = texture(uTexN, vUV).xyz*2.0-1.0;',
+    '    bool flr = abs(vNrm.z) > 0.5;',
+    '    vec3 T = flr ? vec3(1.0,0.0,0.0) : vec3(vNrm.y,-vNrm.x,0.0);',
+    '    vec3 B = flr ? vec3(0.0,-1.0,0.0) : vec3(0.0,0.0,1.0);',
+    '    N = normalize(T*n.x + B*n.y + vNrm*n.z);',
+    '  }',
+    '  vec3 lit; vec3 spec = vec3(0.0);',
     '  if (vCol.a > 0.5) { lit = vec3(1.0); }',
     '  else {',
-    '    vec3 N = sprite ? vec3(0.0) : vNrm;',
     '    vec2 lp = sprite ? vNrm.xy : vPos.xy + vNrm.xy*0.02;',
     '    ivec2 cell = clamp(ivec2(floor(lp)), ivec2(0), uGrid-1);',
     // closed door cell: use the open cell on this side of the panel
@@ -71,7 +89,10 @@
     '    }',
     '    cell = clamp(cell, ivec2(0), uGrid-1);',
     '    uvec4 m4 = texelFetch(uMask, cell, 0);',
-    '    lit = vCol.rgb;',
+    '    lit = sprite ? vCol.rgb * (1.0 + 0.2*N.z) : vCol.rgb;',
+    // the instrument in your hands gets a soft neutral fill (a key light from the player) so it reads in dark rooms
+    '    if (uMode==3) lit += ' + VIEW_FILL.toFixed(3) + ' * (0.6 + 0.4*clamp(dot(N, normalize(uBF + uBU*0.5)), 0.0, 1.0));',
+    '    vec3 V = normalize(uCam - vPos);',
     '    if ((m4.x|m4.y|m4.z|m4.w) != 0u) for (int i=0;i<' + MAX_LIGHTS + ';i++){',
     '      if (i>=uNumLights) break;',
     '      uint wd = i < 8 ? m4.x : i < 16 ? m4.y : i < 24 ? m4.z : m4.w;',
@@ -79,29 +100,35 @@
     '      float fac = float(nib) * (1.0/15.0);',
     '      vec3 L = uLPos[i].xyz - vPos; float d = length(L); float r = uLPos[i].w;',
     '      if (d>=r) continue;',
-    '      float lam = sprite ? 0.9 : 0.25 + 0.75*max(dot(N, L/max(d,1e-4)), 0.0);',
+    '      vec3 Ld = L/max(d,1e-4); float nl = dot(N, Ld);',
+    '      float lam = sprite ? 0.3 + 0.8*clamp((nl+0.5)/1.5, 0.0, 1.0) : 0.25 + 0.75*max(nl, 0.0);',
     '      float a = 1.0 - d/r;',
+    '      vec3 add;',
     '      if (uLExt[i].x > 0.5) {',
     // disco: rotating grid of coloured spots projected from the light
-    '        vec3 dir = -L/max(d,1e-4);',
+    '        vec3 dir = -Ld;',
     '        float az = atan(dir.y, dir.x) + uLExt[i].y; float el = asin(clamp(dir.z,-1.0,1.0));',
     '        vec2 g = vec2(az*2.546479, el*3.819719 + 0.35*sin(uLExt[i].y*0.7));',
     '        vec2 id = floor(g); vec2 f = fract(g)-0.5;',
     '        float on = step(0.35, hash1(id+3.1));',
     '        float spot = on*smoothstep(0.30, 0.18, length(f));',
-    '        lit += uLCol[i].rgb * (discoCol(hash1(id)) * spot * 1.8 + 0.08) * a * lam * fac;',
+    '        add = uLCol[i].rgb * (discoCol(hash1(id)) * spot * 1.8 + 0.08) * a * fac;',
     '      } else {',
-    '        lit += uLCol[i].rgb * (a*a*(3.0-2.0*a)) * lam * fac;',
+    '        add = uLCol[i].rgb * (a*a*(3.0-2.0*a)) * fac;',
     '      }',
+    '      lit += add * lam;',
+    '      if (uSpec > 0.0 && nl > 0.0) spec += add * pow(max(dot(N, normalize(Ld+V)), 0.0), 20.0);',
     '    }',
     '    lit = min(lit, vec3(2.4));',
     '  }',
-    '  vec3 c = tex.rgb * lit;',
-    '  float dist = length(vPos - uCam);',
-    '  float fog = 1.0 - exp(-uFogDen*dist);',
-    '  if (vCol.a > 0.5) fog *= 0.5;',
-    '  c = mix(c, uFogCol, clamp(fog,0.0,1.0));',
-    '  outColor = vec4(c, uMode==2 ? tex.a*uAlpha : 1.0);',
+    '  vec3 c = tex.rgb * lit + spec * uSpec;',
+    '  if (uMode != 3) {',
+    '    float dist = length(vPos - uCam);',
+    '    float fog = 1.0 - exp(-uFogDen*dist);',
+    '    if (vCol.a > 0.5) fog *= 0.5;',
+    '    c = mix(c, uFogCol, clamp(fog,0.0,1.0));',
+    '  }',
+    '  outColor = vec4(c, uMode==2 ? tex.a*uAlpha : uMode==3 ? uAlpha : 1.0);',
     '}'
   ].join('\n');
 
@@ -152,16 +179,25 @@
     gl.texParameteri(target, gl.TEXTURE_WRAP_S, wrap);
     gl.texParameteri(target, gl.TEXTURE_WRAP_T, wrap);
   }
-  function buildTextureArray(info, img) {
+  var FLAT_N = [128, 128, 255, 255];
+  function fillFlat(n) { var d = new Uint8Array(n * 4); for (var i = 0; i < d.length; i += 4) { d[i] = 128; d[i + 1] = 128; d[i + 2] = 255; d[i + 3] = 255; } return d; }
+  // Normal maps are data: no colour-space conversion, no premultiplication.
+  function rawUpload(on) {
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, on ? gl.NONE : gl.BROWSER_DEFAULT_WEBGL);
+  }
+  function stripData(img, size, n) {
+    var c = document.createElement('canvas'); c.width = size; c.height = size * n;
+    var g = c.getContext('2d'); g.drawImage(img, 0, 0);
+    return g.getImageData(0, 0, size, size * n).data;
+  }
+  // Textures (contract C6): colour strip -> layers 0..n-1 plus a checker fallback layer; normals strip (or flat).
+  function buildTextureArray(info, img, nimg) {
     var size = info.size || 64, names = (img && info.names) || [];
     var n = names.length + 1;
     fallbackLayer = names.length;
     var data = new Uint8Array(size * size * 4 * n);
-    if (img && names.length) {
-      var c = document.createElement('canvas'); c.width = size; c.height = size * names.length;
-      var g = c.getContext('2d'); g.drawImage(img, 0, 0);
-      data.set(g.getImageData(0, 0, size, size * names.length).data, 0);
-    }
+    if (img && names.length) data.set(stripData(img, size, names.length), 0);
     data.set(checker(size), size * size * 4 * names.length);
     texIndex = {};
     names.forEach(function (nm, i) { texIndex[nm] = i; });
@@ -169,20 +205,68 @@
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, texArray);
     gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, size, size, n, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
     setNearest(gl.TEXTURE_2D_ARRAY, gl.REPEAT);
-  }
-  function buildSpriteTexture(img) {
-    sprTex = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, sprTex);
-    if (img) {
-      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, img);
-      sprAtlasW = img.width; sprAtlasH = img.height;
+    texNArray = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, texNArray);
+    if (nimg && names.length) {
+      var nd = fillFlat(size * size * n);
+      rawUpload(true);
+      // a DOM image uploaded with depth hn is split into hn slices of UNPACK_IMAGE_HEIGHT rows (no canvas round trip)
+      gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, size, size, n, 0, gl.RGBA, gl.UNSIGNED_BYTE, nd);
+      var hn = Math.min(names.length, Math.floor(nimg.height / size));
+      if (nimg.width === size && hn > 0) {
+        gl.pixelStorei(gl.UNPACK_IMAGE_HEIGHT, size);
+        if (nimg.height === size * hn) gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, 0, size, size, hn, gl.RGBA, gl.UNSIGNED_BYTE, nimg);
+        else gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, 0, size, size, hn, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(stripData(nimg, size, hn).buffer));
+        gl.pixelStorei(gl.UNPACK_IMAGE_HEIGHT, 0);
+      } else console.warn('engine: texture normals strip does not match the colour strip; using flat normals');
+      rawUpload(false);
     } else {
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 8, 8, 0, gl.RGBA, gl.UNSIGNED_BYTE, checker(8));
-      sprAtlasW = sprAtlasH = 8;
+      gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, 1, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(FLAT_N));
     }
-    setNearest(gl.TEXTURE_2D, gl.CLAMP_TO_EDGE);
+    setNearest(gl.TEXTURE_2D_ARRAY, gl.REPEAT);
   }
+  // Atlas pages (sprites, view) as one TEXTURE_2D_ARRAY of the largest page size; normals as a second array whose
+  // missing pages are flat. Returns { tex, ntex, w, h, pages }.
+  function buildPages(imgs, nimgs, fallbackChecker) {
+    var w = 0, h = 0, n = imgs.length;
+    imgs.forEach(function (im) { if (im) { w = Math.max(w, im.width); h = Math.max(h, im.height); } });
+    var out = { w: w || 8, h: h || 8, pages: n };
+    out.tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, out.tex);
+    if (!w) {
+      gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, 8, 8, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, fallbackChecker ? checker(8) : new Uint8Array(256));
+    } else {
+      gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RGBA8, w, h, n);
+      rawUpload(false);
+      for (var i = 0; i < n; i++) if (imgs[i]) gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, imgs[i].width, imgs[i].height, 1, gl.RGBA, gl.UNSIGNED_BYTE, imgs[i]);
+    }
+    setNearest(gl.TEXTURE_2D_ARRAY, gl.CLAMP_TO_EDGE);
+    out.ntex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, out.ntex);
+    var any = w && nimgs.some(function (im, i) { return im && i < n; });
+    if (!any) {
+      gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, 1, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(FLAT_N));
+      out.normals = 0;
+    } else {
+      gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RGBA8, w, h, n);
+      var flat = null;
+      rawUpload(true);
+      out.normals = 0;
+      for (var j = 0; j < n; j++) {
+        var im = nimgs[j];
+        // a flat layer under every page first: pages smaller than the array and missing normal pages stay flat
+        if (!im || im.width < w || im.height < h) {
+          flat = flat || fillFlat(w * h);
+          gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, j, w, h, 1, gl.RGBA, gl.UNSIGNED_BYTE, flat);
+        }
+        if (im) { gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, j, Math.min(im.width, w), Math.min(im.height, h), 1, gl.RGBA, gl.UNSIGNED_BYTE, im); out.normals++; }
+      }
+      rawUpload(false);
+    }
+    setNearest(gl.TEXTURE_2D_ARRAY, gl.CLAMP_TO_EDGE);
+    return out;
+  }
+  function dropPages(P) { if (P) { gl.deleteTexture(P.tex); gl.deleteTexture(P.ntex); } }
   E.texIndex = function (name) { return name != null && texIndex[name] != null ? texIndex[name] : fallbackLayer; };
 
   // ------------------------------------------------------------------ buffers
@@ -602,10 +686,11 @@
       else { pw = 32; ph = 48; }
       var ww = pw * sc, hh = ph * sc;
       var flip = !!e.flip !== fr.mirror;
-      var u0, u1, v0, v1, flag;
+      var u0, u1, v0, v1, flag, pg = 0;
       if (reg) {
-        u0 = (reg.x + 0.01) / sprAtlasW; u1 = (reg.x + reg.w - 0.01) / sprAtlasW;
-        v0 = (reg.y + 0.01) / sprAtlasH; v1 = (reg.y + reg.h - 0.01) / sprAtlasH;
+        u0 = (reg.x + 0.01) / spr.w; u1 = (reg.x + reg.w - 0.01) / spr.w;
+        v0 = (reg.y + 0.01) / spr.h; v1 = (reg.y + reg.h - 0.01) / spr.h;
+        pg = reg.page || 0;
         if (flip) { var t = u0; u0 = u1; u1 = t; }
         flag = (e.fullbright || (def && def.fullbright)) ? 1 : 0;
       } else { u0 = u1 = v0 = v1 = 0; flag = 2; }
@@ -616,13 +701,14 @@
       var cx = p[0] - ddx / dl * pull, cy = p[1] - ddy / dl * pull;
       var col = baseLight(w, SD.collide.cellAt(p[0], p[1]));
       var lx = cx - rx * ww / 2, ly = cy - ry * ww / 2, hx = cx + rx * ww / 2, hy = cy + ry * ww / 2, zt = zb + hh;
-      var ex = p[0], ey = p[1];
-      S.v(lx, ly, zb, u0, v1, 0, ex, ey, 0, col[0], col[1], col[2], flag);
-      S.v(hx, hy, zb, u1, v1, 0, ex, ey, 0, col[0], col[1], col[2], flag);
-      S.v(hx, hy, zt, u1, v0, 0, ex, ey, 0, col[0], col[1], col[2], flag);
-      S.v(lx, ly, zb, u0, v1, 0, ex, ey, 0, col[0], col[1], col[2], flag);
-      S.v(hx, hy, zt, u1, v0, 0, ex, ey, 0, col[0], col[1], col[2], flag);
-      S.v(lx, ly, zt, u0, v0, 0, ex, ey, 0, col[0], col[1], col[2], flag);
+      // normal slot: entity position (light-mask cell) and the mirror sign for the normal map's x
+      var ex = p[0], ey = p[1], ms = flip ? -1 : 1;
+      S.v(lx, ly, zb, u0, v1, pg, ex, ey, ms, col[0], col[1], col[2], flag);
+      S.v(hx, hy, zb, u1, v1, pg, ex, ey, ms, col[0], col[1], col[2], flag);
+      S.v(hx, hy, zt, u1, v0, pg, ex, ey, ms, col[0], col[1], col[2], flag);
+      S.v(lx, ly, zb, u0, v1, pg, ex, ey, ms, col[0], col[1], col[2], flag);
+      S.v(hx, hy, zt, u1, v0, pg, ex, ey, ms, col[0], col[1], col[2], flag);
+      S.v(lx, ly, zt, u0, v0, pg, ex, ey, ms, col[0], col[1], col[2], flag);
       count++;
     }
     return count;
@@ -663,8 +749,7 @@
     var ca = Math.cos(cam.a), sa = Math.sin(cam.a), cp = Math.cos(cam.p), sp = Math.sin(cam.p);
     var f = [ca * cp, sa * cp, sp], r = [-sa, ca, 0], u = [-ca * sp, -sa * sp, cp];
     var e = [cam.x, cam.y, cam.z];
-    var hfov = Math.max(60, Math.min(120, SD.settings.fov || 90)) * Math.PI / 180;
-    var tx = Math.tan(hfov / 2), ty = tx / aspect;
+    var tx = fovTan(), ty = tx / aspect;
     var n = 0.03, far = 120;
     // view rows
     var V = [r, u, [-f[0], -f[1], -f[2]]];
@@ -681,6 +766,47 @@
     m[12] = vt[0] / tx; m[13] = vt[1] / ty; m[14] = A * vt[2] + B; m[15] = -vt[2];
     return m;
   }
+  function fovTan() { return Math.tan(Math.max(60, Math.min(120, SD.settings.fov || 90)) * Math.PI / 360); }
+  function camBasis(cam) {
+    var ca = Math.cos(cam.a), sa = Math.sin(cam.a), cp = Math.cos(cam.p), sp = Math.sin(cam.p);
+    return { f: [ca * cp, sa * cp, sp], r: [-sa, ca, 0], u: [-ca * sp, -sa * sp, cp] };
+  }
+
+  // ------------------------------------------------------------------ view model (contract C9)
+  // SD.view.weapon = { key, dx, dy, scale, alpha }: region `key` of the view atlas drawn with its top-left at
+  // (sx + dx, sy + dy) in 640x360 pixels, size w*scale x h*scale. The quad is placed on a plane VIEW_D in front of the
+  // eye so the normal world shader lights it per pixel (camera-space normals, the player's cell light mask, muzzle
+  // flashes at the instrument); drawn after the world with depth test off. A key missing from the view atlas draws a
+  // magenta box; with no view atlas at all nothing is drawn.
+  var VIEW_D = 0.25;
+  E.hasView = function (key) { var v = SD.ASSETS && SD.ASSETS.view; return !!(v && v.regions && v.regions[key]); };
+  function buildViewModel(w, Vw, cam, aspect) {
+    var vw = SD.view && SD.view.weapon;
+    if (!vw || !vw.key || !w.player || !view) return false;   // no view atlas (build-1 assets): the HUD draws it in 2D
+    var regs = SD.ASSETS && SD.ASSETS.view && SD.ASSETS.view.regions, reg = regs && view && regs[vw.key];
+    var sc = vw.scale == null ? 1 : vw.scale, x0, y0, pw, ph, flag = 0, u0 = 0, u1 = 0, v0 = 0, v1 = 0, pg = 0;
+    if (reg) {
+      x0 = (reg.sx || 0) + (vw.dx || 0); y0 = (reg.sy || 0) + (vw.dy || 0); pw = reg.w * sc; ph = reg.h * sc;
+      u0 = (reg.x + 0.01) / view.w; u1 = (reg.x + reg.w - 0.01) / view.w;
+      v0 = (reg.y + 0.01) / view.h; v1 = (reg.y + reg.h - 0.01) / view.h; pg = reg.page || 0;
+    } else {
+      if (!E._viewWarned) { E._viewWarned = true; console.warn('engine: no view-model frame ' + vw.key); }
+      pw = ph = 96; x0 = 640 - 96 - 48 + (vw.dx || 0); y0 = 360 - 96 + (vw.dy || 0); flag = 2;
+    }
+    var B = camBasis(cam), tx = fovTan() * VIEW_D, ty = tx / aspect;
+    var ox = cam.x + B.f[0] * VIEW_D, oy = cam.y + B.f[1] * VIEW_D, oz = cam.z + B.f[2] * VIEW_D;
+    var p = lerpPos(w.player, E._alpha), col = baseLight(w, SD.collide.cellAt(p[0], p[1]));
+    function vtx(px, py, u, v) {
+      var nx = (px / 320 - 1) * tx, ny = (1 - py / 180) * ty;
+      Vw.v(ox + B.r[0] * nx + B.u[0] * ny, oy + B.r[1] * nx + B.u[1] * ny, oz + B.r[2] * nx + B.u[2] * ny,
+        u, v, pg, p[0], p[1], 1, col[0], col[1], col[2], flag);
+    }
+    var x1 = x0 + pw, y1 = y0 + ph;
+    vtx(x0, y1, u0, v1); vtx(x1, y1, u1, v1); vtx(x1, y0, u1, v0);
+    vtx(x0, y1, u0, v1); vtx(x1, y0, u1, v0); vtx(x0, y0, u0, v0);
+    return true;
+  }
+
   E.camera = function (a) { return SD.world ? camera(SD.world, a == null ? 1 : a) : null; };
 
   // ------------------------------------------------------------------ frame
@@ -756,6 +882,11 @@
     buildDynamic(w, D, G);
     var nSpr = buildSprites(w, S, cam.x, cam.y, cam.a);
     dynArr = D.a; glassArr = G.a; sprArr = S.a;
+    // the HUD decides the view-model pose; ask it now so the drawn pose matches this frame (C9)
+    if (SD.view && typeof SD.view.update === 'function') { try { SD.view.update(E._alpha); } catch (err) { console.error(err); } }
+    var VW = new Writer(viewArr), hasView = buildViewModel(w, VW, cam, fboW / fboH);
+    viewArr = VW.a;
+    var B = camBasis(cam);
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
     gl.viewport(0, 0, fboW, fboH);
@@ -771,8 +902,15 @@
     gl.uniform1f(U.uFogDen, fogD);
     gl.uniform2i(U.uGrid, maskW, maskH);
     gl.uniform1f(U.uAlpha, 1);
+    gl.uniform1f(U.uSpec, 0);
+    // sprites: camera-space normals with world up (billboards turn with the camera's yaw only)
+    gl.uniform3f(U.uBR, B.r[0], B.r[1], 0); gl.uniform3f(U.uBU, 0, 0, 1);
+    var hl = Math.hypot(B.f[0], B.f[1]) || 1;
+    gl.uniform3f(U.uBF, -B.f[0] / hl, -B.f[1] / hl, 0);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D_ARRAY, texArray);
-    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, sprTex);
+    gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D_ARRAY, texNArray);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D_ARRAY, spr.tex);
+    gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D_ARRAY, spr.ntex);
     var calls = 0;
     gl.uniform1i(U.uMode, 0);
     if (staticCount) { gl.bindVertexArray(vao.stat); gl.drawArrays(gl.TRIANGLES, 0, staticCount); calls++; }
@@ -783,6 +921,21 @@
       gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
       upload(glassBuf, G); gl.bindVertexArray(vao.glass); gl.drawArrays(gl.TRIANGLES, 0, G.count()); calls++;
       gl.depthMask(true); gl.disable(gl.BLEND);
+    }
+    if (hasView) {
+      // view model: true camera space (pitch included), no depth test, its own atlas on the sprite units
+      var vw = SD.view.weapon;
+      gl.uniform1i(U.uMode, 3); gl.uniform1f(U.uAlpha, vw.alpha == null ? 1 : Math.max(0, Math.min(1, vw.alpha)));
+      gl.uniform1f(U.uSpec, view && view.normals ? VIEW_SPEC : 0);
+      gl.uniform3f(U.uBR, B.r[0], B.r[1], B.r[2]); gl.uniform3f(U.uBU, B.u[0], B.u[1], B.u[2]); gl.uniform3f(U.uBF, -B.f[0], -B.f[1], -B.f[2]);
+      if (view) {
+        gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D_ARRAY, view.tex);
+        gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D_ARRAY, view.ntex);
+      }
+      gl.disable(gl.DEPTH_TEST); gl.depthMask(false);
+      gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      upload(viewBuf, VW); gl.bindVertexArray(vao.view); gl.drawArrays(gl.TRIANGLES, 0, VW.count()); calls++;
+      gl.disable(gl.BLEND); gl.depthMask(true);
     }
     gl.bindVertexArray(null);
 
@@ -804,7 +957,7 @@
     gl.bindVertexArray(postVao);
     gl.drawArrays(gl.TRIANGLES, 0, 3); calls++;
     gl.bindVertexArray(null);
-    E.stats.drawCalls = calls; E.stats.lights = lights.length; E.stats.sprites = nSpr;
+    E.stats.drawCalls = calls; E.stats.lights = lights.length; E.stats.sprites = nSpr; E.stats.view = hasView ? 1 : 0;
     E.stats.cpuMs = performance.now() - t0;
   };
   function upload(buf, W) {
@@ -835,14 +988,24 @@
   SD.on('level_start', function () { flashes.length = 0; screenFlash = null; shakeState = null; });
 
   // (Re)load the packed atlases (SD.ASSETS shape, contract C6). Also usable to hot-swap art in tests/tools.
+  // Build 2 layout: sprites.pages[] / normals[], textures.normals, view {pages, normals, regions}. The build-1 layout
+  // (sprites.image, no normals, no view) still loads: one sprite page, flat normals, no view model.
   E.loadAtlases = async function (A) {
     A = A || {};
-    var imgs = await Promise.all([loadImage(A.textures && A.textures.image), loadImage(A.sprites && A.sprites.image), loadImage(A.hud && A.hud.image)]);
-    E.images = { textures: imgs[0], sprites: imgs[1], hud: imgs[2] };
+    var T = A.textures || {}, Sp = A.sprites || {}, Vw = A.view || null;
+    var sPages = Sp.pages || (Sp.image ? [Sp.image] : []), sNorms = Sp.normals || [];
+    var vPages = (Vw && Vw.pages) || [], vNorms = (Vw && Vw.normals) || [];
+    function all(list) { return Promise.all(list.map(loadImage)); }
+    var r = await Promise.all([loadImage(T.image), loadImage(T.normals), all(sPages), all(sNorms), all(vPages), all(vNorms), loadImage(A.hud && A.hud.image)]);
+    E.images = { textures: r[0], sprites: r[2][0] || null, spritePages: r[2], view: r[4], hud: r[6] };
     if (texArray) gl.deleteTexture(texArray);
-    if (sprTex) gl.deleteTexture(sprTex);
-    buildTextureArray(A.textures || {}, imgs[0]);
-    buildSpriteTexture(imgs[1]);
+    if (texNArray) gl.deleteTexture(texNArray);
+    dropPages(spr); dropPages(view);
+    buildTextureArray(T, r[0], r[1]);
+    spr = buildPages(r[2], r[3], true);
+    view = r[4].length && r[4].some(Boolean) ? buildPages(r[4], r[5], false) : null;
+    E.stats.atlas = { spritePages: spr.pages, spriteNormals: spr.normals, texNormals: !!r[1], viewPages: view ? view.pages : 0, viewNormals: view ? view.normals : 0 };
+    E._viewWarned = false;
     if (A !== SD.ASSETS) SD.ASSETS = A;
     if (E.ready && SD.world) E.buildLevel(SD.world); // texture layer indices may have changed
   };
@@ -857,15 +1020,15 @@
       if (!gl) throw new Error('WebGL2 is not available');
       E.gl = gl;
       prog = compile(VS, FS);
-      ['uVP', 'uTex', 'uSpr', 'uMask', 'uMode', 'uNumLights', 'uAlpha', 'uLPos', 'uLCol', 'uLExt', 'uCam', 'uFogCol', 'uFogDen', 'uGrid', 'uFlags']
+      ['uVP', 'uTex', 'uTexN', 'uSpr', 'uSprN', 'uMask', 'uMode', 'uNumLights', 'uAlpha', 'uSpec', 'uBR', 'uBU', 'uBF', 'uLPos', 'uLCol', 'uLExt', 'uCam', 'uFogCol', 'uFogDen', 'uGrid', 'uFlags']
         .forEach(function (n) { U[n] = gl.getUniformLocation(prog, n); });
       gl.useProgram(prog);
-      gl.uniform1i(U.uTex, 0); gl.uniform1i(U.uSpr, 1); gl.uniform1i(U.uMask, 2); gl.uniform1i(U.uFlags, 3);
+      gl.uniform1i(U.uTex, 0); gl.uniform1i(U.uSpr, 1); gl.uniform1i(U.uMask, 2); gl.uniform1i(U.uFlags, 3); gl.uniform1i(U.uTexN, 4); gl.uniform1i(U.uSprN, 5);
       post = compile(PVS, PFS);
       PU.uImg = gl.getUniformLocation(post, 'uImg'); PU.uFlash = gl.getUniformLocation(post, 'uFlash');
       postVao = gl.createVertexArray();
-      dynBuf = gl.createBuffer(); sprBuf = gl.createBuffer(); glassBuf = gl.createBuffer();
-      vao.dyn = makeVao(dynBuf); vao.spr = makeVao(sprBuf); vao.glass = makeVao(glassBuf);
+      dynBuf = gl.createBuffer(); sprBuf = gl.createBuffer(); glassBuf = gl.createBuffer(); viewBuf = gl.createBuffer();
+      vao.dyn = makeVao(dynBuf); vao.spr = makeVao(sprBuf); vao.glass = makeVao(glassBuf); vao.view = makeVao(viewBuf);
       maskTex = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, maskTex);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32UI, 1, 1, 0, gl.RGBA_INTEGER, gl.UNSIGNED_INT, new Uint32Array(4));

@@ -1,5 +1,6 @@
-// HUD on the #hud canvas (640x360, pixel-crisp): view-model instrument, status bar, crosshair, damage
+// HUD on the #hud canvas (640x360, pixel-crisp): status bar, crosshair, damage
 // direction, toasts, wave banner, boss bar. Drawn every frame (SD.onFrame). Missing art -> simple shapes.
+// Also drives the first-person instrument (SD.view.weapon, contract C9), which the engine draws in WebGL.
 var SD = window.SD || {};
 SD.ui = SD.ui || {};
 (function (U) {
@@ -7,7 +8,7 @@ SD.ui = SD.ui || {};
   var F = function () { return U.font; };
   var hud = U.hud = { canvas: null, ctx: null, atlas: null, atlasOk: false };
   var st = {
-    shown: null, fireT: -9, bashT: -9, switchT: -9, switchTo: null, bobPhase: 0, bobAmp: 0, lastX: null, lastY: null,
+    shown: null, fireT: -9, bashT: -9, switchT: -9, switchTo: null, bobPhase: 0, bobAmp: 0,
     hurtT: -9, hurts: [], toasts: [], pickups: [], banner: null, bossOn: false, bossMax: 0, lastFrameT: 0
   };
   hud.state = st;
@@ -68,6 +69,8 @@ SD.ui = SD.ui || {};
     if (!SD.on) return;
     SD.on('shot', function () { st.fireT = now(); });
     SD.on('bash', function () { st.bashT = now(); });
+    SD.on('sfx', function (e) { if (e && e.name === 'land') vm.landT = now(); });
+    SD.on('beat', function () { vm.beatT = now(); });
     SD.on('weapon_switch', function (e) {
       if (!e || !e.weapon) return;
       if (!st.shown) { st.shown = e.weapon; return; }
@@ -94,7 +97,8 @@ SD.ui = SD.ui || {};
     SD.on('powerup', function (e) { if (e && e.type === 'encore' && e.on) st.banner = { text: 'ENCORE!', sub: 'THE CROWD GOES WILD', t: now(), color: '#ffe14d' }; });
     SD.on('level_start', function () {
       st.toasts = []; st.queue = []; st.pickups = []; st.hurts = []; st.banner = null; st.bossOn = false; st.bossMax = 0;
-      st.fireT = st.bashT = st.switchT = st.hurtT = -9; st.switchTo = null; st.shown = null; st.lastX = null;
+      st.fireT = st.bashT = st.switchT = st.hurtT = -9; st.switchTo = null; st.shown = null;
+      vm.t = vm.x = null; vm.swayX = vm.swayY = 0; vm.landT = vm.beatT = -9; st.bobAmp = 0;
     });
   }
 
@@ -104,14 +108,12 @@ SD.ui = SD.ui || {};
     return !!(player() && (s === 'playing' || s === 'paused' || s === 'dead'));
   };
   hud.draw = function (alpha, realDt) {
+    var w = hud.updateView(alpha);
     var g = hud.ctx; if (!g) return;
     g.clearRect(0, 0, W, H);
     if (!hud.visible()) return;
     var p = player(), t = now();
-    if (!st.shown) st.shown = p.weapon;
-    if (st.switchTo == null && p.weapon && p.weapon !== st.shown) { st.switchTo = p.weapon; st.switchT = t; }
-    updateBob(p, alpha, realDt);
-    if (!p.dead) { drawWeapon(g, p, t); drawCrosshair(g, p); drawHurt(g, p, t); }
+    if (!p.dead) { if (w && !SD.view.weapon) drawWeapon2D(g, p, w); drawCrosshair(g, p); drawHurt(g, p, t); }
     st.obj = null;
     if ((p.powerups && p.powerups.encore) > 0) drawEncoreFrame(g, t);
     hud.rects = [];
@@ -125,52 +127,134 @@ SD.ui = SD.ui || {};
     drawPickups(g, t);
   };
 
-  function updateBob(p, alpha, realDt) {
-    var x = p.px != null ? p.px + (p.x - p.px) * (alpha == null ? 1 : alpha) : p.x;
-    var y = p.py != null ? p.py + (p.y - p.py) * (alpha == null ? 1 : alpha) : p.y;
-    // speed from the last tick (units/s), so it works under SD.debug.step too
+  // ---- View model (contract C9) ------------------------------------------------------------------------------
+  // The HUD decides what the instrument does each frame (state, frame, bob, sway, raise/lower) and writes
+  // SD.view.weapon = { key, dx, dy, scale, alpha }; the engine draws it in WebGL, lit by the room. Every motion is
+  // driven by world time and positions (not by how often this runs), so calling it twice in a frame (engine before
+  // its view pass, HUD after) changes nothing, and SD.debug.step drives it in tests. Without view art for the
+  // weapon (old assets.js) the instrument is drawn on the 2D canvas as before and SD.view.weapon stays null.
+  var LOWER = 0.15, RAISE = 0.15, FIRE_T = 0.15, BASH_T = 0.32, SLIDE = 140;
+  var vm = st.vm = { t: null, x: null, y: null, ang: null, pitch: null, swayX: 0, swayY: 0, landT: -9, beatT: -9 };
+  function viewRegions() { var v = SD.ASSETS && SD.ASSETS.view; return v && v.regions ? v.regions : null; }
+  function useView(id) { var r = viewRegions(); return !!(r && r[id + '/idle_0']); }
+  // number of frames <weapon>/<state>_0..n-1 in the view atlas (or weapons/<weapon>_<state>_n in the old hud atlas)
+  var countCache = { regions: null, n: {} };
+  function frameCount(id, state, view) {
+    var regs = view ? viewRegions() : (SD.ASSETS && SD.ASSETS.hud && SD.ASSETS.hud.regions);
+    if (!regs) return 0;
+    if (countCache.regions !== regs) { countCache.regions = regs; countCache.n = {}; }
+    var ck = (view ? 'v:' : 'h:') + id + '/' + state;
+    if (countCache.n[ck] == null) {
+      var n = 0;
+      while (regs[view ? id + '/' + state + '_' + n : 'weapons/' + id + '_' + state + '_' + n]) n++;
+      countCache.n[ck] = n;
+    }
+    return countCache.n[ck];
+  }
+  hud.frameCount = function (id, state) { return frameCount(id, state, useView(id)); };
+  function lerpA(a, b, k) { var d = b - a; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return a + d * k; }
+
+  function updateBob(p, alpha) {
+    var a = alpha == null ? 1 : alpha, t = now();
+    var x = p.px != null ? p.px + (p.x - p.px) * a : p.x;
+    var y = p.py != null ? p.py + (p.y - p.py) * a : p.y;
+    var ang = p.pangle != null ? lerpA(p.pangle, p.angle || 0, a) : (p.angle || 0), pitch = p.pitch || 0;
+    var dt = vm.t == null ? 0 : t - vm.t;
+    if (dt < 0 || dt > 0.5 || vm.x == null) {         // fresh start, teleport or a long gap: settle
+      vm.x = x; vm.y = y; vm.ang = ang; vm.pitch = pitch; vm.t = t; vm.swayX = vm.swayY = 0; return;
+    }
+    // walk bob: phase follows distance walked, amplitude follows speed of the last tick
+    var moved = Math.hypot(x - vm.x, y - vm.y);
+    if (moved < 0.5) st.bobPhase += moved * 3.2;
     var sp = (p.px != null) ? Math.hypot(p.x - p.px, p.y - p.py) * 60 : 0;
     var target = (p.onGround === false) ? 0 : Math.min(1, sp / 4);
-    st.bobAmp += (target - st.bobAmp) * 0.2;
-    st.bobPhase += sp * (1 / 60) * 3.2;
-    st.lastX = x; st.lastY = y;
+    var k = 1 - Math.exp(-dt * 12);
+    st.bobAmp += (target - st.bobAmp) * k;
+    // sway: the instrument lags behind turning (turn right -> it drifts left) and looking up/down
+    if (dt > 0) {
+      var dAng = ang - vm.ang; while (dAng > Math.PI) dAng -= 2 * Math.PI; while (dAng < -Math.PI) dAng += 2 * Math.PI;
+      var tx = Math.max(-18, Math.min(18, -dAng / dt * 5)), ty = Math.max(-10, Math.min(10, (pitch - vm.pitch) / dt * 4));
+      var ks = 1 - Math.exp(-dt * 10);
+      vm.swayX += (tx - vm.swayX) * ks; vm.swayY += (ty - vm.swayY) * ks;
+    }
+    vm.x = x; vm.y = y; vm.ang = ang; vm.pitch = pitch; vm.t = t;
   }
 
-  function weaponFrame(p, t) { // -> {state, frame, dy}
+  // -> { id, state, frame, dy, flash }: which frame to show now, plus the switch slide offset
+  function weaponFrame(p, t) {
     var dy = 0, state = 'idle', frame = 0;
     var sw = st.switchTo != null ? (t - st.switchT) : 99;
     if (sw < 0) { st.switchT = t; sw = 0; }
-    if (st.switchTo != null) {
-      if (sw < 0.15) dy = sw / 0.15 * 140;
-      else { st.shown = st.switchTo; st.switchTo = null; st.switchT = t - 0.15; dy = 140; }
-    } else if (t - st.switchT < 0.3) dy = Math.max(0, (1 - (t - st.switchT - 0.15) / 0.15)) * 140;
+    if (st.switchTo != null && sw >= LOWER) { st.shown = st.switchTo; st.switchTo = null; }  // switchT stays: raise runs LOWER..LOWER+RAISE
+    var id = st.shown || p.weapon || 'old_faithful', view = useView(id);
+    var since = t - st.switchT, n;
+    if (st.switchTo != null) {                                   // lowering the old instrument
+      var u = sw / LOWER; n = frameCount(id, 'raise', view);
+      if (n) { state = 'raise'; frame = Math.max(0, Math.min(n - 1, n - 1 - Math.floor(u * n))); }
+      else dy = u * SLIDE;
+      return { id: id, state: state, frame: frame, dy: dy, flash: false };
+    }
+    if (since >= LOWER && since < LOWER + RAISE) {               // raising the new one
+      var v = (since - LOWER) / RAISE; n = frameCount(id, 'raise', view);
+      if (n) return { id: id, state: 'raise', frame: Math.min(n - 1, Math.floor(v * n)), dy: 0, flash: false };
+      dy = (1 - v) * SLIDE;
+    }
     var bt = t - st.bashT, ft = t - st.fireT;
-    if (bt >= 0 && bt < 0.32) { state = 'bash'; frame = Math.min(3, Math.floor(bt / 0.08)); }
-    else if (ft >= 0 && ft < 0.15) { state = 'fire'; frame = Math.min(2, Math.floor(ft / 0.05)); dy -= frame === 0 ? -4 : 0; }
-    return { state: state, frame: frame, dy: dy };
+    if (bt >= 0 && bt < BASH_T) { state = 'bash'; n = frameCount(id, 'bash', view) || 4; frame = Math.min(n - 1, Math.floor(bt / BASH_T * n)); }
+    else if (ft >= 0 && ft < FIRE_T) { state = 'fire'; n = frameCount(id, 'fire', view) || 3; frame = Math.min(n - 1, Math.floor(ft / FIRE_T * n)); if (ft < FIRE_T / 3) dy += 4; }
+    return { id: id, state: state, frame: frame, dy: dy, flash: state === 'fire' && ft < FIRE_T * 2 / 3 };
   }
 
-  function drawWeapon(g, p, t) {
-    var wf = weaponFrame(p, t), id = st.shown || p.weapon || 'old_faithful';
+  // Full offset for this frame: switch slide + walk bob + sway + landing dip + a beat pulse when hyped / Encore.
+  function viewPose(p, t) {
+    var wf = weaponFrame(p, t);
     var bx = Math.sin(st.bobPhase) * 7 * st.bobAmp, by = Math.abs(Math.cos(st.bobPhase)) * 6 * st.bobAmp;
-    var name = 'weapons/' + id + '_' + wf.state + '_' + wf.frame;
+    var lt = t - vm.landT, land = (lt >= 0 && lt < 0.3) ? Math.sin(lt / 0.3 * Math.PI) * 12 : 0;
+    var enc = (p.powerups && p.powerups.encore) > 0, bt = t - vm.beatT, pulse = 0;
+    if ((enc || p.hype >= 80) && bt >= 0 && bt < 0.2) pulse = -(enc ? 4 : 2) * (1 - bt / 0.2);   // kicks up on the beat
+    wf.dx = bx + vm.swayX;
+    wf.dy = wf.dy + by + vm.swayY + land + pulse;
+    return wf;
+  }
+
+  // Writes SD.view.weapon (contract C9). Safe to call more than once per frame (engine may call it before its
+  // view-model pass so the pose matches the frame it draws). Returns the pose, or null when hidden.
+  hud.updateView = function (alpha) {
+    SD.view = SD.view || {};
+    var p = player(), s = SD.game && SD.game.state;
+    if (!p || p.dead || !(s === 'playing' || s === 'paused') || !hud.visible()) { SD.view.weapon = null; return null; }
+    if (!st.shown) st.shown = p.weapon;
+    var t = now();
+    if (st.switchTo == null && p.weapon && p.weapon !== st.shown) { st.switchTo = p.weapon; st.switchT = t; }
+    updateBob(p, alpha);
+    var w = viewPose(p, t);
+    st.pose = w;
+    if (!useView(w.id)) { SD.view.weapon = null; return w; }
+    var key = w.id + '/' + w.state + '_' + w.frame;
+    if (!viewRegions()[key]) key = w.id + '/idle_0';
+    SD.view.weapon = { key: key, dx: Math.round(w.dx), dy: Math.round(w.dy), scale: 1, alpha: 1 };
+    return w;
+  };
+  SD.view = SD.view || {};
+  SD.view.update = hud.updateView;
+
+  // Fallback for asset files without a view atlas: the old 2D drawing on the #hud canvas.
+  function drawWeapon2D(g, p, w) {
+    var id = w.id, name = 'weapons/' + id + '_' + w.state + '_' + w.frame;
     var r = region(name) || region('weapons/' + id + '_idle_0');
-    var flash = wf.state === 'fire' && wf.frame < 2;
     if (r) {
       var sc = r.h <= 100 ? 2 : 1;                 // tiny sprites get doubled, big ones drawn 1:1
-      var w = r.w * sc, h = r.h * sc;
-      var x = W / 2 - w / 2 + bx, y = BAR_Y + 2 - h + by + wf.dy;   // bottom edge sits on the bar's neon trim
-      if (flash) drawMuzzle(g, W / 2 + bx, y + 4, id);
-      blit(g, region(name) ? name : 'weapons/' + id + '_idle_0', x, y, w, h);
-    } else {
-      fallbackWeapon(g, id, wf, bx, by, flash);
-    }
+      var ww = r.w * sc, h = r.h * sc;
+      var x = W / 2 - ww / 2 + w.dx, y = BAR_Y + 2 - h + w.dy;   // bottom edge sits on the bar's neon trim
+      if (w.flash) drawMuzzle(g, W / 2 + w.dx, y + 4, id);
+      blit(g, region(name) ? name : 'weapons/' + id + '_idle_0', x, y, ww, h);
+    } else fallbackWeapon(g, id, w, w.dx, 0, w.flash);
   }
   var WCOL = { old_faithful: ['#b33', '#f5d0a0'], twang_gun: ['#d8c79a', '#7a4a20'], low_end: ['#2b4fbf', '#e0e0e0'] };
   function fallbackWeapon(g, id, wf, bx, by, flash) {
     var c = WCOL[id] || ['#888', '#ddd'];
     var cx = W / 2 + 30 + bx, base = BAR_Y + 10 + by + wf.dy;
-    var swing = wf.state === 'bash' ? [-0.5, -0.9, 0.3, 0.1][wf.frame] : 0;
+    var swing = wf.state === 'bash' ? [-0.5, -0.9, 0.3, 0.1][Math.min(3, wf.frame)] : 0;
     g.save(); g.translate(Math.round(cx), Math.round(base)); g.rotate(-0.45 + swing);
     g.fillStyle = '#3a2614'; g.fillRect(-6, -150, 12, 110);                      // neck
     g.fillStyle = '#222'; g.fillRect(-9, -170, 18, 24);                          // headstock
@@ -401,5 +485,6 @@ SD.ui = SD.ui || {};
     }
   }
   hud.weaponFrame = function () { var p = player(); return p ? weaponFrame(p, now()) : null; };
+  hud.pose = function () { return st.pose || null; };
   hud.LAYOUT = { W: W, H: H, BAR_Y: BAR_Y, BAR_H: BAR_H };
 })(SD.ui);

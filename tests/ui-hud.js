@@ -111,27 +111,81 @@ module.exports = async function () {
     check(to.errors.length === 0, 'page errors: ' + to.errors.join(' | '));
   } finally { await to.close(); }
 
-  // View-model animation states follow combat events (deterministic through SD.debug.step).
-  const t = await open();
-  try {
-    const s = await t.page.evaluate(() => {
-      const H = SD.ui.hud, out = {};
-      SD.debug.step(50);
-      SD.emit('shot', { weapon: 'old_faithful', instrument: 'electric', intensity: 0.5 }); SD.debug.shot({ hud: true });
-      out.fire = H.weaponFrame().state;
-      SD.debug.step(500);
-      SD.emit('bash', { weapon: 'old_faithful', hit: false }); SD.debug.shot({ hud: true });
-      out.bash = H.weaponFrame().state;
-      SD.debug.step(500); SD.debug.shot({ hud: true });
-      out.idle = H.weaponFrame().state;
-      SD.debug.give('twang_gun'); SD.debug.step(50); SD.debug.shot({ hud: true });
-      out.lowering = H.weaponFrame().dy > 0;
-      SD.debug.step(400); SD.debug.shot({ hud: true });
-      out.shown = H.state.shown;
-      return out;
-    });
-    check(s.fire === 'fire' && s.bash === 'bash' && s.idle === 'idle', 'weapon anim states wrong: ' + JSON.stringify(s));
-    check(s.lowering && s.shown === 'twang_gun', 'weapon switch anim wrong: ' + JSON.stringify(s));
-    check(t.errors.length === 0, 'page errors: ' + t.errors.join(' | '));
-  } finally { await t.close(); }
+  // View-model animation states follow combat events (deterministic through SD.debug.step). Runs twice: with the
+  // packed view atlas (or a stand-in one when assets.js predates it) -> SD.view.weapon per C9, and with no view
+  // atlas -> the old 2D drawing, SD.view.weapon null.
+  for (const mode of ['view', 'legacy']) {
+    const t = await open();
+    try {
+      const s = await t.page.evaluate((mode) => {
+        const H = SD.ui.hud, out = { mode };
+        if (mode === 'legacy') delete SD.ASSETS.view;
+        else if (!(SD.ASSETS.view && SD.ASSETS.view.regions && SD.ASSETS.view.regions['old_faithful/idle_0'])) {
+          const regions = {}, box = { page: 0, x: 0, y: 0, w: 8, h: 8, sx: 300, sy: 200 };
+          for (const w of ['old_faithful', 'twang_gun', 'low_end']) {
+            regions[w + '/idle_0'] = box;
+            for (let n = 0; n < 5; n++) regions[w + '/fire_' + n] = box;     // 5 fire frames: counts must come from the atlas
+            for (let n = 0; n < 4; n++) regions[w + '/bash_' + n] = box;
+          }
+          for (let n = 0; n < 3; n++) regions['twang_gun/raise_' + n] = box;  // only the banjo has raise frames
+          SD.ASSETS.view = { pages: [], normals: [], regions };
+          out.fake = true;
+        }
+        const key = () => SD.view.weapon ? SD.view.weapon.key : null;
+        const snap = () => { SD.debug.shot({ hud: true }); return SD.view.weapon ? Object.assign({}, SD.view.weapon) : null; };
+        out.fireCount = H.frameCount('old_faithful', 'fire');
+        SD.debug.step(50);
+        out.idle0 = snap();
+        SD.emit('shot', { weapon: 'old_faithful', instrument: 'electric', intensity: 0.5 }); snap();
+        out.fire = H.weaponFrame().state; out.fireKey = key();
+        SD.debug.step(100); snap(); out.fireLate = key();
+        SD.debug.step(500);
+        SD.emit('bash', { weapon: 'old_faithful', hit: false }); snap();
+        out.bash = H.weaponFrame().state; out.bashKey = key();
+        SD.debug.step(500); out.idle = snap(); out.idleState = H.weaponFrame().state;
+        // landing dip
+        SD.emit('sfx', { name: 'land' }); SD.debug.step(150); out.land = snap();
+        SD.debug.step(500); out.afterLand = snap();
+        // turning right: the instrument lags to the left
+        for (let i = 0; i < 6; i++) { SD.debug.look(0.05, 0); SD.debug.step(17); snap(); }
+        out.turn = snap();
+        for (let i = 0; i < 40; i++) { SD.debug.step(17); snap(); } out.settled = snap();
+        // switch: lower then raise (twang gun has raise frames in the stand-in atlas)
+        SD.debug.give('twang_gun'); SD.debug.step(50); out.lowering = snap(); out.lowerPose = H.pose();
+        SD.debug.step(150); out.raising = snap(); out.raisePose = H.pose();
+        SD.debug.step(400); snap(); out.shown = H.state.shown; out.afterSwitch = key();
+        // hidden on death, back after restart, hidden at the end screen
+        const p = SD.world.player;
+        SD.game.state = 'dead'; p.dead = true; snap(); out.dead = SD.view.weapon;
+        p.dead = false; SD.game.state = 'playing'; snap(); out.alive = !!SD.view.weapon || mode === 'legacy';
+        SD.game.state = 'end'; snap(); out.end = SD.view.weapon;
+        SD.game.state = 'title'; snap(); out.title = SD.view.weapon;
+        return out;
+      }, mode);
+      check(s.fire === 'fire' && s.bash === 'bash' && s.idleState === 'idle', 'weapon anim states wrong: ' + JSON.stringify(s));
+      check(s.shown === 'twang_gun', 'weapon switch anim wrong: ' + JSON.stringify(s));
+      check(s.dead == null && s.end == null && s.title == null && s.alive, 'view model should hide on death/end/title: ' + JSON.stringify(s));
+      if (mode === 'legacy') {
+        check(s.idle0 === null && s.fireKey === null, 'no view atlas -> SD.view.weapon must stay null: ' + JSON.stringify(s));
+        check(s.lowerPose.dy > 0, 'legacy switch should slide down: ' + JSON.stringify(s.lowerPose));
+      } else {
+        const w = s.idle0;
+        check(w && w.key === 'old_faithful/idle_0' && w.scale === 1 && w.alpha === 1 && Math.abs(w.dx) < 1 && Math.abs(w.dy) < 1, 'idle view weapon wrong: ' + JSON.stringify(w));
+        check(s.fireKey === 'old_faithful/fire_0', 'fire key wrong: ' + s.fireKey);
+        if (s.fake) {
+          check(s.fireCount === 5, 'frame count should come from the atlas: ' + s.fireCount);
+          check(s.fireLate === 'old_faithful/fire_3', 'fire frame at 0.1 s of 5 frames over 0.15 s: ' + s.fireLate);
+          check(/^old_faithful\//.test(s.lowering.key), 'old weapon (no raise frames) slides down: ' + JSON.stringify(s.lowering));
+          check(s.lowerPose.dy > 0, 'lowering without raise frames should slide: ' + JSON.stringify(s.lowerPose));
+          check(/^twang_gun\/raise_[0-2]$/.test(s.raising.key), 'raise frames expected for the banjo: ' + JSON.stringify(s.raising));
+        }
+        check(/^old_faithful\/bash_\d$/.test(s.bashKey), 'bash key wrong: ' + s.bashKey);
+        check(s.idle.key === 'old_faithful/idle_0', 'back to idle: ' + JSON.stringify(s.idle));
+        check(s.land.dy >= 6 && Math.abs(s.afterLand.dy) < 2, 'landing dip wrong: ' + JSON.stringify([s.land, s.afterLand]));
+        check(s.turn.dx <= -4 && Math.abs(s.settled.dx) < 2, 'turn sway wrong: ' + JSON.stringify([s.turn, s.settled]));
+        check(s.afterSwitch === 'twang_gun/idle_0', 'after switch: ' + s.afterSwitch);
+      }
+      check(t.errors.length === 0, 'page errors: ' + t.errors.join(' | '));
+    } finally { await t.close(); }
+  }
 };

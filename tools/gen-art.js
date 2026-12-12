@@ -11,6 +11,7 @@ if (want('chars')) {
   const { CHARS, frame } = require('./art/characters');
   const { ground } = require('./art/items'); // feet on the bottom row
   for (const name of Object.keys(CHARS)) {
+    if (pix.blenderOwns(name)) continue; // art/blender/<name>.blend exists: blender/render.py makes this sprite
     const C = CHARS[name];
     for (const anim of Object.keys(C.anims)) for (let a = 0; a <= 4; a++) for (let f = 0; f < C.anims[anim].frames; f++)
       pix.save(`sprites/${name}/${anim}_${a}_${f}.png`, ground(frame(name, anim, a, f)));
